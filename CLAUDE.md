@@ -31,6 +31,8 @@ gee\.venv\Scripts\python -m pytest gee   # тесты Python-скрипта (б�
 vendor\bin\pint                   # стиль PHP
 npm run types:check               # проверка типов TS
 php artisan migrate:fresh --seed  # пересоздать БД с тестовым пользователем
+# Файла .env.testing нет: `--env=testing` у artisan берёт ОСНОВНУЮ базу из .env. Тестовую базу указывать явно:
+# $env:DB_DATABASE="drought_monitor_test"; php artisan migrate:fresh --force
 php artisan user:create <email> --name="Имя"   # создать пользователя (регистрации нет)
 gee\.venv\Scripts\python gee\vhi_buffer.py --lat 54.87 --lon 69.15 --radius 10 --year 2025 --month 7 --series-from 2015 --project <GEE_PROJECT>
 ```
