@@ -5,6 +5,7 @@
 
 import datetime
 import json
+import math
 import socket
 import sys
 from pathlib import Path
@@ -20,6 +21,13 @@ CURRENT_YEAR = datetime.date.today().year
 
 VALID = ["--lat", "54.87", "--lon", "69.15", "--radius", "10", "--year", "2025", "--month", "7",
          "--series-from", "2015", "--project", "test-project"]
+
+
+FAKE_COMPUTED = {
+    "map_png_url": "https://example.test/map.png",
+    "layer_png_url": "https://example.test/layer.png",
+    "map_bounds": {"south": 54.75, "west": 68.97, "north": 54.99, "east": 69.33},
+}
 
 
 def args_with(**overrides):
@@ -43,7 +51,7 @@ def no_gee(monkeypatch):
 
     def fake_compute(_args):
         calls["compute"] += 1
-        return {"map_png_url": "https://example.test/map.png"}
+        return FAKE_COMPUTED
 
     monkeypatch.setattr(vb, "init", fake_init)
     monkeypatch.setattr(vb, "compute", fake_compute)
@@ -63,6 +71,10 @@ def test_корректные_аргументы_проходят(no_gee, capsys
 
     assert code == 0
     assert data["baseline"] == "2001-2025"
+    assert data["area"] == "rectangle"
+    assert data["map_bounds"] == FAKE_COMPUTED["map_bounds"]
+    assert data["layer_png_url"] == "https://example.test/layer.png"
+    assert data["map_png_url"] == "https://example.test/map.png"
     assert data["point"] == {"lat": 54.87, "lon": 69.15, "radius_km": 10.0}
     assert no_gee["compute"] == 1
 
@@ -113,7 +125,7 @@ def test_без_года_динамики_поля_series_нет(monkeypatch, ca
 
     def fake_compute(args):
         captured["series_from"] = args.series_from
-        return {"map_png_url": "https://example.test/map.png"}
+        return FAKE_COMPUTED
 
     monkeypatch.setattr(vb, "compute", fake_compute)
 
@@ -200,3 +212,32 @@ def test_ошибка_инициализации_это_ошибка_gee(monkeyp
 def test_пять_классов_с_цветами_шкалы():
     assert [c[3] for c in vb.CLASSES] == ["#8b0000", "#e31a1c", "#fd8d3c", "#fed976", "#41ab5d"]
     assert vb.BASELINE == "2001-2025"
+
+
+# ---------- прямоугольная область ----------
+
+KM_PER_DEG_LAT = 110.574
+
+
+def _width_km(b, lat):
+    return (b["east"] - b["west"]) * 111.320 * math.cos(math.radians(lat))
+
+
+@pytest.mark.parametrize("lat, lon, radius", [(50.0, 70.0, 30), (54.87, 69.15, 10), (40.5, 46.5, 1), (55.5, 87.5, 50)])
+def test_границы_альбомного_прямоугольника(lat, lon, radius):
+    b = vb.area_bounds(lat, lon, radius)
+
+    assert b["south"] < b["north"] and b["west"] < b["east"]
+    assert (b["south"] + b["north"]) / 2 == pytest.approx(lat)
+    assert (b["west"] + b["east"]) / 2 == pytest.approx(lon)
+    assert _width_km(b, lat) == pytest.approx(2 * radius, rel=1e-6)
+    assert (b["north"] - b["south"]) * KM_PER_DEG_LAT == pytest.approx(2 * radius * 2 / 3, rel=1e-6)
+
+
+def test_эталонная_точка_совпадает_с_фронтендом():
+    # Те же числа проверяются в resources/js/lib/geo.test.ts
+    b = vb.area_bounds(50.0, 70.0, 30)
+
+    assert {k: round(v, 4) for k, v in b.items()} == {
+        "south": 49.8191, "west": 69.5807, "north": 50.1809, "east": 70.4193,
+    }

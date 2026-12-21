@@ -56,8 +56,8 @@ class RunVhiAnalysis implements ShouldQueue
 
         try {
             $result = $runner->run($analysis);
-            $imagePath = $this->storeImage($analysis, $result);
-            $this->markDone($analysis, $result, $imagePath);
+            [$imagePath, $layerPath] = $this->storeImages($analysis, $result);
+            $this->markDone($analysis, $result, $imagePath, $layerPath);
         } catch (VhiScriptException $e) {
             $this->logError($analysis, $e->type->value, $e->userMessage, $e->details);
 
@@ -93,10 +93,34 @@ class RunVhiAnalysis implements ShouldQueue
     /**
      * Ссылка GEE временная, поэтому PNG скачивается сразу и хранится на закрытом диске.
      */
-    private function storeImage(Analysis $analysis, VhiResult $result): string
+    /**
+     * Скачивает слой и картинку для скачивания. Если вторая не скачалась, первая удаляется,
+     * чтобы при повторе или ошибке не оставалось лишних файлов.
+     *
+     * @return array{0: string, 1: string} пути картинки для скачивания и слоя
+     */
+    private function storeImages(Analysis $analysis, VhiResult $result): array
+    {
+        $layerPath = "analyses/{$analysis->id}-layer.png";
+        $imagePath = "analyses/{$analysis->id}.png";
+
+        $this->download($result->layerPngUrl, $layerPath);
+
+        try {
+            $this->download($result->mapPngUrl, $imagePath);
+        } catch (Throwable $e) {
+            Storage::disk('local')->delete($layerPath);
+
+            throw $e;
+        }
+
+        return [$imagePath, $layerPath];
+    }
+
+    private function download(string $url, string $path): void
     {
         try {
-            $response = Http::timeout(60)->get($result->mapPngUrl);
+            $response = Http::timeout(60)->get($url);
         } catch (ConnectionException $e) {
             throw new VhiScriptException(VhiErrorType::Network, 'Не удалось скачать карту с сервера Google Earth Engine.', $e->getMessage());
         }
@@ -117,13 +141,10 @@ class RunVhiAnalysis implements ShouldQueue
             );
         }
 
-        $path = "analyses/{$analysis->id}.png";
         Storage::disk('local')->put($path, $response->body());
-
-        return $path;
     }
 
-    private function markDone(Analysis $analysis, VhiResult $result, string $imagePath): void
+    private function markDone(Analysis $analysis, VhiResult $result, string $imagePath, string $layerPath): void
     {
         $analysis->update([
             'status' => AnalysisStatus::Done,
@@ -133,7 +154,9 @@ class RunVhiAnalysis implements ShouldQueue
             'series' => $result->series,
             'legend' => $result->legend,
             'baseline' => $result->baseline,
+            'bounds' => $result->bounds,
             'image_path' => $imagePath,
+            'layer_path' => $layerPath,
             'error_message' => null,
         ]);
     }

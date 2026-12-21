@@ -129,6 +129,17 @@ it('не тратит лимит на переиспользование гот�
         ->assertSessionHasNoErrors();
 });
 
+it('не переиспользует старый анализ, посчитанный по кругу', function () {
+    Analysis::factory()->done()->legacyCircle()->create(params());
+
+    $this->actingAs($this->user)
+        ->post(route('analyses.store'), params())
+        ->assertRedirect();
+
+    expect(Analysis::count())->toBe(2);
+    Queue::assertPushed(RunVhiAnalysis::class);
+});
+
 it('показывает список анализов всех пользователей, новые сверху', function () {
     $old = Analysis::factory()->create(['created_at' => now()->subDay()]);
     $new = Analysis::factory()->done()->create(['created_at' => now()]);
@@ -190,6 +201,19 @@ it('показывает страницу результата', function () {
             ->where('analysis.vhi_mean', 27.4)
             ->has('analysis.class_share', 5)
             ->has('analysis.series', 6)
+            ->where('analysis.image_url', route('analyses.image', $analysis))
+            ->where('analysis.layer_url', route('analyses.layer', $analysis))
+            ->where('analysis.bounds', $analysis->bounds));
+});
+
+it('для старого круглого анализа не передаёт слой и границы', function () {
+    $analysis = Analysis::factory()->done()->legacyCircle()->create();
+
+    $this->actingAs($this->user)
+        ->get(route('analyses.show', $analysis))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('analysis.layer_url', null)
+            ->where('analysis.bounds', null)
             ->where('analysis.image_url', route('analyses.image', $analysis)));
 });
 
@@ -198,7 +222,7 @@ it('не раскрывает путь к файлу на странице ре�
 
     $this->actingAs($this->user)
         ->get(route('analyses.show', $analysis))
-        ->assertInertia(fn (Assert $page) => $page->missing('analysis.image_path'));
+        ->assertInertia(fn (Assert $page) => $page->missing('analysis.image_path')->missing('analysis.layer_path'));
 });
 
 it('не пускает гостя на страницы анализов', function (string $route) {

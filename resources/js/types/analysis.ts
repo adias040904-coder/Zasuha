@@ -1,3 +1,4 @@
+import type { Bounds } from '@/lib/geo';
 import type { AnalysisStatus, SeriesPoint } from '@/lib/vhi';
 
 export type AnalysisSummary = {
@@ -30,7 +31,10 @@ export type AnalysisDetails = AnalysisSummary & {
     error_message: string | null;
     started_at: string | null;
     finished_at: string | null;
+    /** Границы прямоугольной области; null у старых анализов, посчитанных по кругу. */
+    bounds: Bounds | null;
     image_url: string | null;
+    layer_url: string | null;
     download_url: string | null;
 };
 

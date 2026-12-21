@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
-import { parsePoint, parseRadiusKm } from '@/lib/geo';
+import { areaSizeLabel, parsePoint, parseRadiusKm } from '@/lib/geo';
 import { cn } from '@/lib/utils';
 import { GROWING_MONTHS } from '@/lib/vhi';
 import { create, index, store } from '@/routes/analyses';
@@ -87,6 +87,7 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
         title: asText(defaults.title),
     });
     const { data, setData, errors, processing } = form;
+    const radiusKm = parseRadiusKm(data.radius_km);
     const allErrors = errors as Partial<
         Record<keyof FormData | 'limit', string>
     >;
@@ -110,7 +111,7 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                     <div>
                         <h1 className="text-xl font-semibold">Новый анализ</h1>
                         <p className="text-sm text-muted-foreground">
-                            Индекс засухи VHI в круге вокруг точки за выбранный
+                            Индекс засухи VHI в прямоугольной области вокруг точки за выбранный
                             месяц вегетационного сезона.
                         </p>
                     </div>
@@ -160,8 +161,12 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                         </Field>
                         <Field
                             id="radius_km"
-                            label="Радиус, км"
-                            hint={`${limits.radiusMin} … ${limits.radiusMax}`}
+                            label="Полуширина, км"
+                            hint={
+                                radiusKm === null
+                                    ? `${limits.radiusMin} … ${limits.radiusMax}`
+                                    : `область ${areaSizeLabel(radiusKm)}`
+                            }
                             error={errors.radius_km}
                         >
                             <Input
@@ -283,7 +288,7 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                 </form>
                 <PointPickerMap
                     point={parsePoint(data.lat, data.lon)}
-                    radiusKm={parseRadiusKm(data.radius_km)}
+                    radiusKm={radiusKm}
                     bounds={limits}
                     onPick={(fields) =>
                         setData((current) => ({ ...current, ...fields }))

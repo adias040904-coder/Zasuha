@@ -104,6 +104,13 @@ class VhiScriptRunner
 
         return new VhiResult(
             mapPngUrl: $data['map_png_url'],
+            layerPngUrl: $data['layer_png_url'],
+            bounds: [
+                'south' => (float) $data['map_bounds']['south'],
+                'west' => (float) $data['map_bounds']['west'],
+                'north' => (float) $data['map_bounds']['north'],
+                'east' => (float) $data['map_bounds']['east'],
+            ],
             vhiMean: $mean === null ? null : (float) $mean,
             classShare: array_map('floatval', $data['stats']['class_share_pct']),
             legend: array_values($data['legend']),
@@ -122,8 +129,9 @@ class VhiScriptRunner
      */
     private function isValidSuccess(array $data): bool
     {
-        return is_string($data['map_png_url'] ?? null)
-            && str_starts_with($data['map_png_url'], 'https://')
+        return $this->isHttpsUrl($data['map_png_url'] ?? null)
+            && $this->isHttpsUrl($data['layer_png_url'] ?? null)
+            && $this->isValidBounds($data['map_bounds'] ?? null)
             && is_string($data['baseline'] ?? null)
             && is_array($data['stats'] ?? null)
             && array_key_exists('vhi_mean', $data['stats'])
@@ -131,6 +139,26 @@ class VhiScriptRunner
             && is_array($data['stats']['class_share_pct'] ?? null)
             && is_array($data['legend'] ?? null)
             && (! isset($data['series']) || is_array($data['series']));
+    }
+
+    private function isHttpsUrl(mixed $value): bool
+    {
+        return is_string($value) && str_starts_with($value, 'https://');
+    }
+
+    private function isValidBounds(mixed $bounds): bool
+    {
+        if (! is_array($bounds)) {
+            return false;
+        }
+
+        foreach (['south', 'west', 'north', 'east'] as $key) {
+            if (! is_int($bounds[$key] ?? null) && ! is_float($bounds[$key] ?? null)) {
+                return false;
+            }
+        }
+
+        return $bounds['south'] < $bounds['north'] && $bounds['west'] < $bounds['east'];
     }
 
     private function invalidOutput(string $details): VhiScriptException

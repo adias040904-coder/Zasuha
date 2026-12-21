@@ -69,6 +69,7 @@ class StartAnalysis
 
         return Analysis::query()
             ->where('status', AnalysisStatus::Done)
+            ->whereNotNull('bounds') // старые круглые анализы не переиспользуются
             ->where('lat', $params['lat'])
             ->where('lon', $params['lon'])
             ->where('radius_km', $params['radius_km'])

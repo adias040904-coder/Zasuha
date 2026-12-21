@@ -71,8 +71,16 @@ class AnalysisFactory extends Factory
                 ['year' => 2025, 'vhi' => 27.4],
             ],
             'legend' => self::LEGEND,
-            'image_path' => 'analyses/'.fake()->unique()->numberBetween(1, 1_000_000).'.png',
+            'bounds' => ['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611],
+            'image_path' => 'analyses/'.($n = fake()->unique()->numberBetween(1, 1_000_000)).'.png',
+            'layer_path' => "analyses/{$n}-layer.png",
         ]);
+    }
+
+    /** Анализ, посчитанный по кругу до появления прямоугольной области: без границ и слоя. */
+    public function legacyCircle(): static
+    {
+        return $this->state(fn () => ['bounds' => null, 'layer_path' => null]);
     }
 
     public function failed(string $message = 'Ошибка расчёта'): static

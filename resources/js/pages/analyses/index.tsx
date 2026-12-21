@@ -55,7 +55,7 @@ export default function AnalysesIndex({ analyses }: Props) {
                                         Координаты
                                     </th>
                                     <th className="px-2 py-2 text-right font-medium">
-                                        Радиус
+                                        Полуширина
                                     </th>
                                     <th className="px-2 py-2 font-medium">
                                         Период

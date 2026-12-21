@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
+    areaBounds,
+    areaSizeLabel,
     clickToFields,
     parsePoint,
     parseRadiusKm,
@@ -73,5 +75,34 @@ describe('масштаб под радиус', () => {
     it('в разумных пределах', () => {
         expect(zoomForRadius(50)).toBeGreaterThanOrEqual(7);
         expect(zoomForRadius(1)).toBeLessThanOrEqual(13);
+    });
+});
+
+describe('прямоугольная область', () => {
+    it('совпадает с расчётом скрипта на эталонной точке', () => {
+        // те же числа — в gee/tests/test_vhi_buffer.py
+        const b = areaBounds(50.0, 70.0, 30);
+        const round = (v: number) => Math.round(v * 1e4) / 1e4;
+
+        expect({
+            south: round(b.south),
+            west: round(b.west),
+            north: round(b.north),
+            east: round(b.east),
+        }).toEqual({ south: 49.8191, west: 69.5807, north: 50.1809, east: 70.4193 });
+    });
+
+    it('альбомная 3:2 с центром в точке', () => {
+        const b = areaBounds(54.87, 69.15, 10);
+
+        expect((b.south + b.north) / 2).toBeCloseTo(54.87, 10);
+        expect((b.west + b.east) / 2).toBeCloseTo(69.15, 10);
+        expect(b.east - b.west).toBeGreaterThan(b.north - b.south);
+    });
+
+    it('подписывает размер области', () => {
+        expect(areaSizeLabel(10)).toBe('20 × 13,3 км');
+        expect(areaSizeLabel(30)).toBe('60 × 40 км');
+        expect(areaSizeLabel(2.5)).toBe('5 × 3,3 км');
     });
 });

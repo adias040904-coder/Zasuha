@@ -82,7 +82,9 @@ class AnalysisController extends Controller
                 'error_message' => $analysis->error_message,
                 'started_at' => $analysis->started_at?->toIso8601String(),
                 'finished_at' => $analysis->finished_at?->toIso8601String(),
+                'bounds' => $analysis->bounds,
                 'image_url' => $analysis->image_path ? route('analyses.image', $analysis) : null,
+                'layer_url' => $analysis->layer_path ? route('analyses.layer', $analysis) : null,
                 'download_url' => $analysis->image_path ? route('analyses.image', [$analysis, 'download' => 1]) : null,
             ],
         ]);
@@ -100,6 +102,19 @@ class AnalysisController extends Controller
         return $request->boolean('download')
             ? $disk->download($analysis->image_path, $name, $headers)
             : $disk->response($analysis->image_path, $name, $headers);
+    }
+
+    /** Слой засухи на прозрачном фоне для наложения на карту. */
+    public function layer(Analysis $analysis): StreamedResponse
+    {
+        $disk = Storage::disk('local');
+
+        abort_if($analysis->layer_path === null || ! $disk->exists($analysis->layer_path), 404);
+
+        return $disk->response($analysis->layer_path, "vhi-{$analysis->id}-layer.png", [
+            'Content-Type' => 'image/png',
+            'Cache-Control' => 'private, max-age=86400',
+        ]);
     }
 
     public function destroy(Analysis $analysis): RedirectResponse

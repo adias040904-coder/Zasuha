@@ -10,6 +10,25 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     $this->analysis = Analysis::factory()->done()->create();
     Storage::disk('local')->put($this->analysis->image_path, "\x89PNG\r\n\x1a\ndata");
+    Storage::disk('local')->put($this->analysis->layer_path, "\x89PNG\r\n\x1a\nlayer");
+});
+
+it('отдаёт слой засухи авторизованному пользователю', function () {
+    $response = $this->actingAs($this->user)->get(route('analyses.layer', $this->analysis));
+
+    $response->assertOk();
+    expect($response->headers->get('Content-Type'))->toBe('image/png')
+        ->and($response->streamedContent())->toBe("\x89PNG\r\n\x1a\nlayer");
+});
+
+it('не отдаёт слой гостю', function () {
+    $this->get(route('analyses.layer', $this->analysis))->assertRedirect(route('login'));
+});
+
+it('возвращает 404 для слоя старого круглого анализа', function () {
+    $legacy = Analysis::factory()->done()->legacyCircle()->create();
+
+    $this->actingAs($this->user)->get(route('analyses.layer', $legacy))->assertNotFound();
 });
 
 it('отдаёт PNG авторизованному пользователю', function () {
@@ -43,6 +62,7 @@ it('удаляет анализ вместе с PNG', function () {
 
     expect(Analysis::count())->toBe(0);
     Storage::disk('local')->assertMissing($this->analysis->image_path);
+    Storage::disk('local')->assertMissing($this->analysis->layer_path);
 });
 
 it('разрешает удалить анализ коллеги', function () {

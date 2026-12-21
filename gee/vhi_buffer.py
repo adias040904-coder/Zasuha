@@ -1,5 +1,5 @@
 """
-Индекс засухи VHI (Vegetation Health Index) в буфере вокруг точки через Google Earth Engine.
+Индекс засухи VHI (Vegetation Health Index) в области вокруг точки через Google Earth Engine.
 
 VCI = (NDVI - NDVImin) / (NDVImax - NDVImin) * 100     — состояние растительности, ограничен 0–100
 TCI = (LSTmax - LST)   / (LSTmax - LSTmin)   * 100     — температурный стресс, ограничен 0–100
@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import math
 import socket
 import sys
 import traceback
@@ -146,9 +147,25 @@ def classify(vhi: ee.Image) -> ee.Image:
     return cls.updateMask(vhi.mask()).rename("class")
 
 
-def buffer_region(lat: float, lon: float, radius_km: float) -> ee.Geometry:
-    # maxError 0.1% радиуса (не меньше 1 м): контур без заметных граней
-    return ee.Geometry.Point([lon, lat]).buffer(radius_km * 1000, maxError=max(1, radius_km))
+# Область анализа — альбомный прямоугольник 3:2: ширина 2R, высота 2R·2/3 (R — полуширина, км).
+# Формула совпадает с areaBounds в resources/js/lib/geo.ts.
+KM_PER_DEG_LON_AT_EQUATOR = 111.320
+KM_PER_DEG_LAT = 110.574
+AREA_ASPECT = 2 / 3  # высота / ширина
+
+
+def area_bounds(lat: float, lon: float, radius_km: float) -> dict:
+    """Границы прямоугольника области в градусах: {south, west, north, east}."""
+    half_lon = radius_km / (KM_PER_DEG_LON_AT_EQUATOR * math.cos(math.radians(lat)))
+    half_lat = radius_km * AREA_ASPECT / KM_PER_DEG_LAT
+    return {"south": lat - half_lat, "west": lon - half_lon, "north": lat + half_lat, "east": lon + half_lon}
+
+
+def area_region(bounds: dict) -> ee.Geometry:
+    # geodesic=False: прямоугольник в градусах остаётся прямоугольником на веб-карте (EPSG:3857)
+    return ee.Geometry.Rectangle(
+        [bounds["west"], bounds["south"], bounds["east"], bounds["north"]], proj="EPSG:4326", geodesic=False
+    )
 
 
 # ---------- проверки ----------
@@ -180,28 +197,30 @@ def check_month_has_data(year: int, month: int) -> None:
 
 # ---------- результаты для интерфейса ----------
 
-def drought_map_url(region: ee.Geometry, vhi: ee.Image, dimensions: int = 768) -> str:
-    """Ссылка на PNG: цветом классы засухи внутри буфера, чёрный контур буфера.
+MAP_WIDTH_PX = 1200
 
-    Картинка строится в проекции веб-карт (EPSG:3857), чтобы круг не растягивался
-    по долготе и совпадал с картой OpenStreetMap.
+
+def drought_map_urls(region: ee.Geometry, vhi: ee.Image) -> dict:
+    """Две картинки области в EPSG:3857, шириной MAP_WIDTH_PX:
+    layer — только классы засухи на прозрачном фоне (для наложения на карту),
+    map — тот же слой на белом фоне с чёрной рамкой (для скачивания).
     """
-    colored = classify(vhi).clip(region).visualize(min=1, max=5, palette=PALETTE)
-    outline = (
+    colored = classify(vhi).visualize(min=1, max=5, palette=PALETTE)
+    white = ee.Image.constant([255, 255, 255]).rename(["vis-red", "vis-green", "vis-blue"]).toByte()
+    frame = (
         ee.Image().byte()
-        .paint(ee.FeatureCollection([ee.Feature(region)]), 1, 2)
+        .paint(ee.FeatureCollection([ee.Feature(region)]), 1, 4)  # 4 px по линии: внутрь области попадает 2 px
         .visualize(palette=["000000"])
     )
-    return colored.blend(outline).getThumbURL({
-        "region": region.buffer(500).bounds(maxError=1, proj="EPSG:3857"),
-        "crs": "EPSG:3857",
-        "dimensions": dimensions,
-        "format": "png",
-    })
+    params = {"region": region, "crs": "EPSG:3857", "dimensions": MAP_WIDTH_PX, "format": "png"}
+    return {
+        "layer_png_url": colored.getThumbURL(params),
+        "map_png_url": white.blend(colored).blend(frame).getThumbURL(params),
+    }
 
 
 def vhi_stats(region: ee.Geometry, vhi: ee.Image) -> dict:
-    """Средний VHI по буферу и доли площади по классам засухи (в %)."""
+    """Средний VHI по области и доли площади по классам засухи (в %)."""
     reducer = ee.Reducer.mean().combine(ee.Reducer.count(), sharedInputs=True)
     stats = vhi.reduceRegion(reducer, region, scale=250, maxPixels=1e9)
     hist = classify(vhi).reduceRegion(
@@ -223,7 +242,7 @@ def vhi_stats(region: ee.Geometry, vhi: ee.Image) -> dict:
 
 def vhi_series(region: ee.Geometry, month: int, start_year: int, end_year: int,
                base: dict, mask: ee.Image) -> list[dict]:
-    """Динамика: средний VHI по буферу за один и тот же месяц разных лет (один запрос к GEE)."""
+    """Динамика: средний VHI по области за один и тот же месяц разных лет (один запрос к GEE)."""
     years = list(range(start_year, end_year + 1))
     values = ee.List([
         vhi_image(y, month, base, mask)
@@ -238,14 +257,16 @@ def compute(a: argparse.Namespace) -> dict:
     """Все обращения к GEE. Норма и маска строятся один раз и переиспользуются."""
     check_month_has_data(a.year, a.month)
 
-    region = buffer_region(a.lat, a.lon, a.radius)
+    bounds = area_bounds(a.lat, a.lon, a.radius)
+    region = area_region(bounds)
     base = baseline(a.month)
     mask = vegetation_mask()
     vhi = vhi_image(a.year, a.month, base, mask)
 
     result = {
         "stats": vhi_stats(region, vhi),
-        "map_png_url": drought_map_url(region, vhi),
+        "map_bounds": {k: round(v, 6) for k, v in bounds.items()},
+        **drought_map_urls(region, vhi),
     }
     if a.series_from:
         result["series"] = vhi_series(region, a.month, a.series_from, a.year, base, mask)
@@ -329,10 +350,10 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
 
-    p = _Parser(description="VHI в буфере вокруг точки (GEE)")
+    p = _Parser(description="VHI в области вокруг точки (GEE)")
     p.add_argument("--lat", type=float, required=True)
     p.add_argument("--lon", type=float, required=True)
-    p.add_argument("--radius", type=float, default=10, help="радиус буфера, км")
+    p.add_argument("--radius", type=float, default=10, help="полуширина области, км (ширина 2R, высота 2R·2/3)")
     p.add_argument("--year", type=int, required=True)
     p.add_argument("--month", type=int, required=True)
     p.add_argument("--series-from", type=int, help="начальный год для динамики")
@@ -356,6 +377,9 @@ def main(argv: list[str] | None = None) -> int:
         "point": {"lat": a.lat, "lon": a.lon, "radius_km": a.radius},
         "period": {"year": a.year, "month": a.month},
         "baseline": BASELINE,
+        "area": "rectangle",
+        "map_bounds": computed["map_bounds"],
+        "layer_png_url": computed["layer_png_url"],
         "map_png_url": computed["map_png_url"],
         "stats": computed.get("stats"),
         "legend": [{"class": c, "vhi": r, "label": n, "color": col} for c, r, n, col in CLASSES],

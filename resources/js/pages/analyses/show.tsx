@@ -1,11 +1,13 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { AlertTriangle, Download, RotateCcw } from 'lucide-react';
+import { DroughtResultMap } from '@/components/analyses/drought-result-map';
 import { DeleteAnalysisButton } from '@/components/analyses/delete-analysis-button';
 import { StatusBadge } from '@/components/analyses/status-badge';
 import { VhiSeriesChart } from '@/components/analyses/vhi-series-chart';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { usePolling } from '@/hooks/use-polling';
+import { areaSizeLabel } from '@/lib/geo';
 import {
     DROUGHT_CLASSES,
     formatCoords,
@@ -74,7 +76,13 @@ export default function AnalysesShow({ analysis: a }: Props) {
                             <Param label="Точка">
                                 {formatCoords(a.lat, a.lon)}
                             </Param>
-                            <Param label="Радиус">{a.radius_km} км</Param>
+                            {a.bounds ? (
+                                <Param label="Область">
+                                    {areaSizeLabel(a.radius_km)}
+                                </Param>
+                            ) : (
+                                <Param label="Радиус">{a.radius_km} км</Param>
+                            )}
                             <Param label="Период">
                                 {formatPeriod(a.year, a.month)}
                             </Param>
@@ -139,7 +147,14 @@ export default function AnalysesShow({ analysis: a }: Props) {
                 {a.status === 'done' && (
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
                         <Section title="Карта засухи">
-                            {a.image_url ? (
+                            {a.bounds && a.layer_url ? (
+                                <DroughtResultMap
+                                    bounds={a.bounds}
+                                    center={{ lat: a.lat, lon: a.lon }}
+                                    layerUrl={a.layer_url}
+                                    alt={`Карта классов засухи: ${formatCoords(a.lat, a.lon)}, область ${areaSizeLabel(a.radius_km)}, ${formatPeriod(a.year, a.month)}`}
+                                />
+                            ) : a.image_url ? (
                                 <img
                                     src={a.image_url}
                                     alt={`Карта классов засухи: ${formatCoords(a.lat, a.lon)}, радиус ${a.radius_km} км, ${formatPeriod(a.year, a.month)}`}
@@ -168,7 +183,9 @@ export default function AnalysesShow({ analysis: a }: Props) {
                                 ))}
                                 <li className="inline-flex items-center gap-1.5">
                                     <span className="size-3 rounded-sm border bg-white" />
-                                    вода, застройка, нет данных
+                                    {a.bounds
+                                        ? 'без цвета — вода, застройка, нет данных'
+                                        : 'вода, застройка, нет данных'}
                                 </li>
                             </ul>
                             {a.download_url && (

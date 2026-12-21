@@ -12,7 +12,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Один запрос расчёта VHI в буфере вокруг точки и его результат.
+ * Один запрос расчёта VHI в области вокруг точки и его результат.
+ *
+ * Область — прямоугольник (`bounds`); у анализов, посчитанных до этого, — круг и `bounds = null`.
  *
  * @property int $id
  * @property int|null $user_id
@@ -32,14 +34,16 @@ use Illuminate\Support\Facades\Storage;
  * @property array<string, float>|null $class_share
  * @property list<array{year: int, vhi: float|null}>|null $series
  * @property list<array{class: int, vhi: string, label: string, color: string}>|null $legend
- * @property string|null $image_path
+ * @property array{south: float, west: float, north: float, east: float}|null $bounds
+ * @property string|null $image_path картинка для скачивания (слой на белом фоне)
+ * @property string|null $layer_path слой засухи на прозрачном фоне для наложения на карту
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
 #[Fillable([
     'user_id', 'title', 'lat', 'lon', 'radius_km', 'year', 'month', 'series_from', 'baseline',
     'status', 'started_at', 'finished_at', 'error_message',
-    'vhi_mean', 'class_share', 'series', 'legend', 'image_path',
+    'vhi_mean', 'class_share', 'series', 'legend', 'bounds', 'image_path', 'layer_path',
 ])]
 class Analysis extends Model
 {
@@ -53,8 +57,10 @@ class Analysis extends Model
     protected static function booted(): void
     {
         static::deleting(function (Analysis $analysis): void {
-            if ($analysis->image_path !== null) {
-                Storage::disk('local')->delete($analysis->image_path);
+            $files = array_filter([$analysis->image_path, $analysis->layer_path]);
+
+            if ($files !== []) {
+                Storage::disk('local')->delete($files);
             }
         });
     }
@@ -78,7 +84,13 @@ class Analysis extends Model
             'class_share' => 'array',
             'series' => 'array',
             'legend' => 'array',
+            'bounds' => 'array',
         ];
+    }
+
+    public function isRectangular(): bool
+    {
+        return $this->bounds !== null;
     }
 
     /**

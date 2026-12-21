@@ -18,6 +18,9 @@ function successJson(array $overrides = []): string
         'point' => ['lat' => 54.87, 'lon' => 69.15, 'radius_km' => 10],
         'period' => ['year' => 2025, 'month' => 7],
         'baseline' => '2001-2025',
+        'area' => 'rectangle',
+        'map_bounds' => ['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611],
+        'layer_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/layer:getPixels',
         'map_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/abc:getPixels',
         'stats' => [
             'vhi_mean' => 27.4,
@@ -97,6 +100,8 @@ it('разбирает успешный результат', function () {
 
     expect($result)->toBeInstanceOf(VhiResult::class)
         ->and($result->mapPngUrl)->toStartWith('https://')
+        ->and($result->layerPngUrl)->toBe('https://earthengine.googleapis.com/v1/thumbnails/layer:getPixels')
+        ->and($result->bounds)->toBe(['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611])
         ->and($result->vhiMean)->toBe(27.4)
         ->and($result->classShare)->toHaveCount(5)
         ->and($result->series)->toHaveCount(2)
@@ -185,3 +190,19 @@ it('не запускает скрипт без настроенного про�
 
     Process::assertNothingRan();
 });
+
+it('не принимает результат без границ области или с перепутанными границами', function (array $overrides) {
+    Process::fake(['*' => Process::result(output: successJson($overrides))]);
+
+    expect(fn () => app(VhiScriptRunner::class)->run($this->analysis))
+        ->toThrow(function (VhiScriptException $e) {
+            expect($e->type)->toBe(VhiErrorType::InvalidOutput);
+        });
+})->with([
+    'нет границ' => [['map_bounds' => null]],
+    'не число' => [['map_bounds' => ['south' => 'x', 'west' => 68.9, 'north' => 54.9, 'east' => 69.3]]],
+    'юг севернее севера' => [['map_bounds' => ['south' => 55.0, 'west' => 68.9, 'north' => 54.9, 'east' => 69.3]]],
+    'запад восточнее востока' => [['map_bounds' => ['south' => 54.8, 'west' => 69.4, 'north' => 54.9, 'east' => 69.3]]],
+    'нет слоя' => [['layer_png_url' => null]],
+    'слой не по HTTPS' => [['layer_png_url' => 'http://example.com/layer.png']],
+]);

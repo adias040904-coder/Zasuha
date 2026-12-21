@@ -129,7 +129,7 @@ class StoreAnalysisRequest extends FormRequest
         return [
             'lat' => 'Широта',
             'lon' => 'Долгота',
-            'radius_km' => 'Радиус, км',
+            'radius_km' => 'Полуширина области, км',
             'year' => 'Год',
             'month' => 'Месяц',
             'series_from' => 'Динамика с года',

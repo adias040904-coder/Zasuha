@@ -46,10 +46,12 @@ it('при удалении анализа удаляет его PNG', function 
     Storage::fake('local');
     $analysis = Analysis::factory()->done()->create();
     Storage::disk('local')->put($analysis->image_path, 'png');
+    Storage::disk('local')->put($analysis->layer_path, 'layer');
 
     $analysis->delete();
 
     Storage::disk('local')->assertMissing($analysis->image_path);
+    Storage::disk('local')->assertMissing($analysis->layer_path);
     expect(Analysis::count())->toBe(0);
 });
 
@@ -60,4 +62,13 @@ it('сохраняет анализ при удалении пользовате
 
     expect($analysis->fresh())->not->toBeNull()
         ->and($analysis->fresh()->user_id)->toBeNull();
+});
+
+it('хранит границы прямоугольной области числами', function () {
+    $analysis = Analysis::factory()->done()->create()->fresh();
+
+    expect($analysis->bounds)->toHaveKeys(['south', 'west', 'north', 'east'])
+        ->and($analysis->bounds['south'])->toBeFloat()
+        ->and($analysis->isRectangular())->toBeTrue()
+        ->and(Analysis::factory()->done()->legacyCircle()->create()->isRectangular())->toBeFalse();
 });
