@@ -1,0 +1,46 @@
+import type { AnalysisStatus, SeriesPoint } from '@/lib/vhi';
+
+export type AnalysisSummary = {
+    id: number;
+    title: string | null;
+    lat: number;
+    lon: number;
+    radius_km: number;
+    year: number;
+    month: number;
+    series_from: number | null;
+    status: AnalysisStatus;
+    status_label: string;
+    vhi_mean: number | null;
+    created_at: string | null;
+};
+
+export type LegendItem = {
+    class: number;
+    vhi: string;
+    label: string;
+    color: string;
+};
+
+export type AnalysisDetails = AnalysisSummary & {
+    class_share: Record<string, number> | null;
+    series: SeriesPoint[] | null;
+    legend: LegendItem[] | null;
+    baseline: string;
+    error_message: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    image_url: string | null;
+    download_url: string | null;
+};
+
+export type Paginated<T> = {
+    data: T[];
+    current_page: number;
+    last_page: number;
+    from: number | null;
+    to: number | null;
+    total: number;
+    prev_page_url: string | null;
+    next_page_url: string | null;
+};
