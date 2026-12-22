@@ -47,6 +47,8 @@ class AnalysisFactory extends Factory
         ]);
     }
 
+    private const INDICES = ['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4];
+
     public function done(): static
     {
         return $this->state(fn (array $attributes) => [
@@ -74,13 +76,25 @@ class AnalysisFactory extends Factory
             'bounds' => ['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611],
             'image_path' => 'analyses/'.($n = fake()->unique()->numberBetween(1, 1_000_000)).'.png',
             'layer_path' => "analyses/{$n}-layer.png",
+            'vci_layer_path' => "analyses/{$n}-vci.png",
+            'tci_layer_path' => "analyses/{$n}-tci.png",
+            'indices' => self::INDICES,
+            'index_series' => array_map(fn (int $year) => ['year' => $year, ...self::INDICES], range(2020, 2025)),
         ]);
     }
 
     /** Анализ, посчитанный по кругу до появления прямоугольной области: без границ и слоя. */
     public function legacyCircle(): static
     {
-        return $this->state(fn () => ['bounds' => null, 'layer_path' => null]);
+        return $this->withoutIndices()->state(fn () => ['bounds' => null, 'layer_path' => null]);
+    }
+
+    /** Анализ, посчитанный до появления индексов: только VHI. */
+    public function withoutIndices(): static
+    {
+        return $this->state(fn () => [
+            'indices' => null, 'index_series' => null, 'vci_layer_path' => null, 'tci_layer_path' => null,
+        ]);
     }
 
     public function failed(string $message = 'Ошибка расчёта'): static

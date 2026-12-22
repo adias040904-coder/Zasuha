@@ -60,10 +60,9 @@ const MONTHS = [
     'декабрь',
 ];
 
-export const GROWING_MONTHS = [5, 6, 7, 8, 9].map((value) => ({
-    value,
-    label: MONTHS[value - 1],
-}));
+export function monthLabel(month: number): string {
+    return MONTHS[month - 1];
+}
 
 export function vhiClass(
     value: number | null | undefined,
@@ -93,10 +92,4 @@ export function formatCoords(lat: number, lon: number): string {
 
 export function isFinalStatus(status: AnalysisStatus): boolean {
     return status === 'done' || status === 'failed';
-}
-
-export function seriesForChart(
-    series: SeriesPoint[] | null | undefined,
-): SeriesPoint[] {
-    return [...(series ?? [])].sort((a, b) => a.year - b.year);
 }

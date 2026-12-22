@@ -85,3 +85,24 @@ it('не открывает закрытый диск по служебному 
 
     expect(collect(Route::getRoutes()->getRoutes())->map->uri())->not->toContain('storage/{path}');
 });
+
+it('отдаёт слои VCI и TCI только авторизованному пользователю', function (string $index) {
+    Storage::disk('local')->put($this->analysis->{"{$index}_layer_path"}, "\x89PNG\r\n\x1a\n{$index}");
+    $url = route('analyses.layer', [$this->analysis, $index]);
+
+    $this->get($url)->assertRedirect(route('login'));
+    expect($this->actingAs($this->user)->get($url)->assertOk()->streamedContent())->toEndWith($index);
+})->with(['vci', 'tci']);
+
+it('не отдаёт неизвестный слой', function () {
+    $this->actingAs($this->user)->get("/analyses/{$this->analysis->id}/layer/secret")->assertNotFound();
+});
+
+it('удаляет вместе с анализом все его картинки', function () {
+    Storage::disk('local')->put($this->analysis->vci_layer_path, 'x');
+    Storage::disk('local')->put($this->analysis->tci_layer_path, 'x');
+
+    $this->actingAs($this->user)->delete(route('analyses.destroy', $this->analysis));
+
+    expect(Storage::disk('local')->allFiles())->toBeEmpty();
+});

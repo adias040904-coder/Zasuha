@@ -10,7 +10,8 @@ use App\Services\Vhi\VhiScriptException;
 use App\Services\Vhi\VhiScriptRunner;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -56,8 +57,8 @@ class RunVhiAnalysis implements ShouldQueue
 
         try {
             $result = $runner->run($analysis);
-            [$imagePath, $layerPath] = $this->storeImages($analysis, $result);
-            $this->markDone($analysis, $result, $imagePath, $layerPath);
+            $paths = $this->storeImages($analysis, $result);
+            $this->markDone($analysis, $result, $paths);
         } catch (VhiScriptException $e) {
             $this->logError($analysis, $e->type->value, $e->userMessage, $e->details);
 
@@ -91,38 +92,42 @@ class RunVhiAnalysis implements ShouldQueue
     }
 
     /**
-     * Ссылка GEE временная, поэтому PNG скачивается сразу и хранится на закрытом диске.
-     */
-    /**
-     * Скачивает слой и картинку для скачивания. Если вторая не скачалась, первая удаляется,
-     * чтобы при повторе или ошибке не оставалось лишних файлов.
+     * Ссылки GEE временные, поэтому картинки скачиваются сразу, все одновременно, и сохраняются, только если скачались все:
+     * при повторе или ошибке не остаётся лишних файлов.
      *
-     * @return array{0: string, 1: string} пути картинки для скачивания и слоя
+     * @return array<string, string> колонка анализа → путь к файлу
      */
     private function storeImages(Analysis $analysis, VhiResult $result): array
     {
-        $layerPath = "analyses/{$analysis->id}-layer.png";
-        $imagePath = "analyses/{$analysis->id}.png";
+        $images = [
+            'image_path' => [$result->mapPngUrl, "analyses/{$analysis->id}.png"],
+            'layer_path' => [$result->layerPngUrl, "analyses/{$analysis->id}-layer.png"],
+            'vci_layer_path' => [$result->vciLayerPngUrl, "analyses/{$analysis->id}-vci.png"],
+            'tci_layer_path' => [$result->tciLayerPngUrl, "analyses/{$analysis->id}-tci.png"],
+        ];
 
-        $this->download($result->layerPngUrl, $layerPath);
+        $responses = Http::pool(fn (Pool $pool) => array_map(
+            fn (string $column) => $pool->as($column)->timeout(60)->get($images[$column][0]),
+            array_keys($images),
+        ));
 
-        try {
-            $this->download($result->mapPngUrl, $imagePath);
-        } catch (Throwable $e) {
-            Storage::disk('local')->delete($layerPath);
+        $bodies = array_map(fn (mixed $response) => $this->pngBody($response), $responses);
 
-            throw $e;
+        foreach ($images as $column => [, $path]) {
+            Storage::disk('local')->put($path, $bodies[$column]);
         }
 
-        return [$imagePath, $layerPath];
+        return array_map(fn (array $image) => $image[1], $images);
     }
 
-    private function download(string $url, string $path): void
+    private function pngBody(mixed $response): string
     {
-        try {
-            $response = Http::timeout(60)->get($url);
-        } catch (ConnectionException $e) {
-            throw new VhiScriptException(VhiErrorType::Network, 'Не удалось скачать карту с сервера Google Earth Engine.', $e->getMessage());
+        if (! $response instanceof Response) {
+            throw new VhiScriptException(
+                VhiErrorType::Network,
+                'Не удалось скачать карту с сервера Google Earth Engine.',
+                $response instanceof Throwable ? $response->getMessage() : 'No response',
+            );
         }
 
         if (! $response->successful()) {
@@ -141,10 +146,13 @@ class RunVhiAnalysis implements ShouldQueue
             );
         }
 
-        Storage::disk('local')->put($path, $response->body());
+        return $response->body();
     }
 
-    private function markDone(Analysis $analysis, VhiResult $result, string $imagePath, string $layerPath): void
+    /**
+     * @param  array<string, string>  $paths
+     */
+    private function markDone(Analysis $analysis, VhiResult $result, array $paths): void
     {
         $analysis->update([
             'status' => AnalysisStatus::Done,
@@ -155,8 +163,9 @@ class RunVhiAnalysis implements ShouldQueue
             'legend' => $result->legend,
             'baseline' => $result->baseline,
             'bounds' => $result->bounds,
-            'image_path' => $imagePath,
-            'layer_path' => $layerPath,
+            'indices' => $result->indices,
+            'index_series' => $result->indexSeries,
+            ...$paths,
             'error_message' => null,
         ]);
     }

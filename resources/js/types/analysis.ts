@@ -1,4 +1,5 @@
 import type { Bounds } from '@/lib/geo';
+import type { IndexRow, IndexValues } from '@/lib/indices';
 import type { AnalysisStatus, SeriesPoint } from '@/lib/vhi';
 
 export type AnalysisSummary = {
@@ -35,6 +36,11 @@ export type AnalysisDetails = AnalysisSummary & {
     bounds: Bounds | null;
     image_url: string | null;
     layer_url: string | null;
+    vci_layer_url: string | null;
+    tci_layer_url: string | null;
+    /** null у анализов, посчитанных до появления индексов. */
+    indices: IndexValues | null;
+    index_series: IndexRow[] | null;
     download_url: string | null;
 };
 

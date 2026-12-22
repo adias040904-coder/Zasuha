@@ -4,7 +4,6 @@ import {
     formatCoords,
     formatPeriod,
     isFinalStatus,
-    seriesForChart,
     vhiClass,
     vhiVerdict,
 } from '@/lib/vhi';
@@ -69,26 +68,5 @@ describe('форматирование', () => {
         expect(isFinalStatus('failed')).toBe(true);
         expect(isFinalStatus('pending')).toBe(false);
         expect(isFinalStatus('running')).toBe(false);
-    });
-});
-
-describe('ряд для графика', () => {
-    it('сохраняет null как разрыв и сортирует по году', () => {
-        expect(
-            seriesForChart([
-                { year: 2020, vhi: 33.1 },
-                { year: 2019, vhi: null },
-                { year: 2018, vhi: 63.9 },
-            ]),
-        ).toEqual([
-            { year: 2018, vhi: 63.9 },
-            { year: 2019, vhi: null },
-            { year: 2020, vhi: 33.1 },
-        ]);
-    });
-
-    it('пустой или отсутствующий ряд', () => {
-        expect(seriesForChart(null)).toEqual([]);
-        expect(seriesForChart([])).toEqual([]);
     });
 });

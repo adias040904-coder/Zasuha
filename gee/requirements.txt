@@ -1,2 +1,5 @@
 earthengine-api==1.7.57
+numpy==2.5.5
+scipy==1.18.1
+pyvinecopulib==1.0.1
 pytest

@@ -8,18 +8,27 @@ import {
     XAxis,
     YAxis,
 } from 'recharts';
-import type { SeriesPoint } from '@/lib/vhi';
-import {
-    NO_DROUGHT_THRESHOLD,
-    seriesForChart,
-    vhiClass,
-    vhiVerdict,
-} from '@/lib/vhi';
+import { formatIndex, indexClass, indexInfo } from '@/lib/indices';
+import type { IndexKey, IndexPoint } from '@/lib/indices';
 
-type DotProps = { cx?: number; cy?: number; payload?: SeriesPoint };
+function verdict(index: IndexKey, value: number | null): string {
+    const cls = indexClass(index, value);
 
-function ClassDot({ cx, cy, payload }: DotProps) {
-    const cls = vhiClass(payload?.vhi);
+    return cls
+        ? `${formatIndex(index, value)} — ${cls.label}`
+        : formatIndex(index, value);
+}
+
+type DotProps = {
+    // не index: это имя Recharts занимает номером точки
+    indexKey: IndexKey;
+    cx?: number;
+    cy?: number;
+    payload?: IndexPoint;
+};
+
+function ClassDot({ indexKey, cx, cy, payload }: DotProps) {
+    const cls = indexClass(indexKey, payload?.value);
 
     if (cx === undefined || cy === undefined || !cls) {
         return null;
@@ -38,11 +47,13 @@ function ClassDot({ cx, cy, payload }: DotProps) {
 }
 
 function ChartTooltip({
+    index,
     active,
     payload,
 }: {
+    index: IndexKey;
     active?: boolean;
-    payload?: { payload: SeriesPoint }[];
+    payload?: { payload: IndexPoint }[];
 }) {
     const point = payload?.[0]?.payload;
 
@@ -53,21 +64,27 @@ function ChartTooltip({
     return (
         <div className="rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
             <div className="font-medium">{point.year}</div>
-            <div>{vhiVerdict(point.vhi)}</div>
+            <div>{verdict(index, point.value)}</div>
         </div>
     );
 }
 
-/** Средний VHI по годам за один и тот же месяц; null — разрыв линии; пунктир на 40 — граница «засухи нет». */
-export function VhiSeriesChart({ series }: { series: SeriesPoint[] }) {
-    const data = seriesForChart(series);
+/** Индекс по годам за один и тот же месяц; null — разрыв линии; пунктир — граница засухи по шкале индекса. */
+export function IndexSeriesChart({
+    index,
+    data,
+}: {
+    index: IndexKey;
+    data: IndexPoint[];
+}) {
+    const { name, scale } = indexInfo(index);
 
     return (
         <figure className="grid gap-3">
             <div
                 className="h-64 w-full"
                 role="img"
-                aria-label="График среднего VHI по годам"
+                aria-label={`График ${name} по годам`}
             >
                 <ResponsiveContainer width="100%" height="100%">
                     <LineChart
@@ -89,8 +106,8 @@ export function VhiSeriesChart({ series }: { series: SeriesPoint[] }) {
                             interval="preserveStartEnd"
                         />
                         <YAxis
-                            domain={[0, 100]}
-                            ticks={[0, 20, 40, 60, 80, 100]}
+                            domain={scale.domain}
+                            ticks={scale.ticks}
                             tickLine={false}
                             axisLine={false}
                             tick={{
@@ -99,18 +116,18 @@ export function VhiSeriesChart({ series }: { series: SeriesPoint[] }) {
                             }}
                         />
                         <ReferenceLine
-                            y={NO_DROUGHT_THRESHOLD}
+                            y={scale.threshold}
                             stroke="var(--muted-foreground)"
                             strokeDasharray="4 4"
                             label={{
-                                value: '40 — засухи нет',
+                                value: scale.thresholdLabel,
                                 position: 'insideTopLeft',
                                 fontSize: 11,
                                 fill: 'var(--muted-foreground)',
                             }}
                         />
                         <Tooltip
-                            content={<ChartTooltip />}
+                            content={<ChartTooltip index={index} />}
                             cursor={{
                                 stroke: 'var(--muted-foreground)',
                                 strokeWidth: 1,
@@ -118,11 +135,11 @@ export function VhiSeriesChart({ series }: { series: SeriesPoint[] }) {
                         />
                         <Line
                             type="linear"
-                            dataKey="vhi"
+                            dataKey="value"
                             stroke="var(--foreground)"
                             strokeWidth={2}
                             connectNulls={false}
-                            dot={<ClassDot />}
+                            dot={<ClassDot indexKey={index} />}
                             activeDot={{ r: 6 }}
                             isAnimationActive={false}
                         />
@@ -140,7 +157,7 @@ export function VhiSeriesChart({ series }: { series: SeriesPoint[] }) {
                                 <td className="pr-4 text-muted-foreground">
                                     {p.year}
                                 </td>
-                                <td>{vhiVerdict(p.vhi)}</td>
+                                <td>{verdict(index, p.value)}</td>
                             </tr>
                         ))}
                     </tbody>

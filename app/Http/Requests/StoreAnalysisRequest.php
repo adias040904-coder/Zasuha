@@ -25,9 +25,20 @@ class StoreAnalysisRequest extends FormRequest
 
     public const YEAR_MIN = 2001;
 
-    public const MONTH_MIN = 5;
+    /** Южнее этой широты вегетация дольше. Те же границы — в gee/vhi_buffer.py. */
+    public const SOUTH_LATITUDE = 46;
 
-    public const MONTH_MAX = 9;
+    public const SEASON_SOUTH = [3, 10];
+
+    public const SEASON_NORTH = [5, 9];
+
+    /**
+     * @return array{0: int, 1: int} первый и последний месяц сезона для широты
+     */
+    public static function season(float $lat): array
+    {
+        return $lat < self::SOUTH_LATITUDE ? self::SEASON_SOUTH : self::SEASON_NORTH;
+    }
 
     public function authorize(): bool
     {
@@ -52,15 +63,23 @@ class StoreAnalysisRequest extends FormRequest
     {
         $year = is_numeric($this->input('year')) ? (int) $this->input('year') : now()->year;
 
+        [$monthMin, $monthMax] = self::season($this->latitude());
+
         return [
             'lat' => ['required', 'numeric', 'between:'.self::LAT_MIN.','.self::LAT_MAX],
             'lon' => ['required', 'numeric', 'between:'.self::LON_MIN.','.self::LON_MAX],
             'radius_km' => ['required', 'numeric', 'between:'.self::RADIUS_MIN.','.self::RADIUS_MAX],
             'year' => ['required', 'integer', 'between:'.self::YEAR_MIN.','.now()->year],
-            'month' => ['required', 'integer', 'between:'.self::MONTH_MIN.','.self::MONTH_MAX],
+            'month' => ['required', 'integer', "between:{$monthMin},{$monthMax}"],
             'series_from' => ['nullable', 'integer', 'min:'.self::YEAR_MIN, 'max:'.$year],
             'title' => ['nullable', 'string', 'max:255'],
         ];
+    }
+
+    /** Широта для выбора сезона; если она не введена или не число — сезон севера. */
+    private function latitude(): float
+    {
+        return is_numeric($this->input('lat')) ? (float) $this->input('lat') : self::LAT_MAX;
     }
 
     /**
@@ -116,7 +135,9 @@ class StoreAnalysisRequest extends FormRequest
             'between' => 'Поле «:attribute» должно быть от :min до :max.',
             'series_from.min' => 'Динамика доступна с :min года.',
             'series_from.max' => 'Год начала динамики не может быть позже года анализа.',
-            'month.between' => 'VHI считается только для мая–сентября.',
+            'month.between' => $this->latitude() < self::SOUTH_LATITUDE
+                ? 'Для этой широты расчёт возможен только для марта–октября.'
+                : 'Для этой широты расчёт возможен только для мая–сентября.',
             'title.max' => 'Название не длиннее :max символов.',
         ];
     }

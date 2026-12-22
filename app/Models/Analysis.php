@@ -35,6 +35,10 @@ use Illuminate\Support\Facades\Storage;
  * @property list<array{year: int, vhi: float|null}>|null $series
  * @property list<array{class: int, vhi: string, label: string, color: string}>|null $legend
  * @property array{south: float, west: float, north: float, east: float}|null $bounds
+ * @property array<string, float|null>|null $indices VCI, TCI, SPI-3, SEI, SMCI, CDI за месяц анализа
+ * @property list<array<string, float|int|null>>|null $index_series те же индексы по годам
+ * @property string|null $vci_layer_path
+ * @property string|null $tci_layer_path
  * @property string|null $image_path картинка для скачивания (слой на белом фоне)
  * @property string|null $layer_path слой засухи на прозрачном фоне для наложения на карту
  * @property Carbon|null $created_at
@@ -44,6 +48,7 @@ use Illuminate\Support\Facades\Storage;
     'user_id', 'title', 'lat', 'lon', 'radius_km', 'year', 'month', 'series_from', 'baseline',
     'status', 'started_at', 'finished_at', 'error_message',
     'vhi_mean', 'class_share', 'series', 'legend', 'bounds', 'image_path', 'layer_path',
+    'indices', 'index_series', 'vci_layer_path', 'tci_layer_path',
 ])]
 class Analysis extends Model
 {
@@ -57,7 +62,9 @@ class Analysis extends Model
     protected static function booted(): void
     {
         static::deleting(function (Analysis $analysis): void {
-            $files = array_filter([$analysis->image_path, $analysis->layer_path]);
+            $files = array_filter([
+                $analysis->image_path, $analysis->layer_path, $analysis->vci_layer_path, $analysis->tci_layer_path,
+            ]);
 
             if ($files !== []) {
                 Storage::disk('local')->delete($files);
@@ -85,6 +92,8 @@ class Analysis extends Model
             'series' => 'array',
             'legend' => 'array',
             'bounds' => 'array',
+            'indices' => 'array',
+            'index_series' => 'array',
         ];
     }
 

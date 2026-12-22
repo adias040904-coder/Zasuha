@@ -8,7 +8,8 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { areaSizeLabel, parsePoint, parseRadiusKm } from '@/lib/geo';
 import { cn } from '@/lib/utils';
-import { GROWING_MONTHS } from '@/lib/vhi';
+import { seasonMonths } from '@/lib/indices';
+import type { SeasonLimits } from '@/lib/indices';
 import { create, index, store } from '@/routes/analyses';
 
 type Defaults = {
@@ -31,7 +32,7 @@ type Limits = {
     minYear: number;
     maxYear: number;
     currentMonth: number;
-};
+} & SeasonLimits;
 
 type Props = { defaults: Defaults; limits: Limits };
 
@@ -88,6 +89,18 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
     });
     const { data, setData, errors, processing } = form;
     const radiusKm = parseRadiusKm(data.radius_km);
+    const months = seasonMonths(data.lat, limits);
+
+    // Сезон зависит от широты: месяц вне нового сезона заменяем ближайшим доступным.
+    const withSeason = (next: FormData): FormData => {
+        const allowed = seasonMonths(next.lat, limits).map((m) => m.value);
+        const month = Math.min(
+            Math.max(Number(next.month), allowed[0]),
+            allowed[allowed.length - 1],
+        );
+
+        return { ...next, month: String(month) };
+    };
     const allErrors = errors as Partial<
         Record<keyof FormData | 'limit', string>
     >;
@@ -111,8 +124,8 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                     <div>
                         <h1 className="text-xl font-semibold">Новый анализ</h1>
                         <p className="text-sm text-muted-foreground">
-                            Индекс засухи VHI в прямоугольной области вокруг точки за выбранный
-                            месяц вегетационного сезона.
+                            Индекс засухи VHI в прямоугольной области вокруг
+                            точки за выбранный месяц вегетационного сезона.
                         </p>
                     </div>
 
@@ -131,8 +144,13 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                                 value={data.lat}
                                 onChange={(e) =>
                                     setData(
-                                        'lat',
-                                        e.target.value.replace(',', '.'),
+                                        withSeason({
+                                            ...data,
+                                            lat: e.target.value.replace(
+                                                ',',
+                                                '.',
+                                            ),
+                                        }),
                                     )
                                 }
                                 aria-invalid={!!errors.lat}
@@ -196,7 +214,7 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                                 }
                                 aria-invalid={!!errors.month}
                             >
-                                {GROWING_MONTHS.map((m) => (
+                                {months.map((m) => (
                                     <option
                                         key={m.value}
                                         value={m.value}
@@ -291,7 +309,9 @@ export default function AnalysesCreate({ defaults, limits }: Props) {
                     radiusKm={radiusKm}
                     bounds={limits}
                     onPick={(fields) =>
-                        setData((current) => ({ ...current, ...fields }))
+                        setData((current) =>
+                            withSeason({ ...current, ...fields }),
+                        )
                     }
                 />
             </div>

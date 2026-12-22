@@ -1,13 +1,18 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { AlertTriangle, Download, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
 import { DroughtResultMap } from '@/components/analyses/drought-result-map';
 import { DeleteAnalysisButton } from '@/components/analyses/delete-analysis-button';
 import { StatusBadge } from '@/components/analyses/status-badge';
-import { VhiSeriesChart } from '@/components/analyses/vhi-series-chart';
+import { IndexList } from '@/components/analyses/index-list';
+import { IndexSeriesChart } from '@/components/analyses/index-series-chart';
+import { IndexSwitch } from '@/components/analyses/index-switch';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { usePolling } from '@/hooks/use-polling';
 import { areaSizeLabel } from '@/lib/geo';
+import { INDICES, indexInfo, indexSeries } from '@/lib/indices';
+import type { IndexKey } from '@/lib/indices';
 import {
     DROUGHT_CLASSES,
     formatCoords,
@@ -44,7 +49,7 @@ function Section({
     children: React.ReactNode;
 }) {
     return (
-        <section className="grid gap-3 rounded-xl border p-4">
+        <section className="grid content-start gap-3 rounded-xl border p-4">
             <h2 className="font-medium">{title}</h2>
             {children}
         </section>
@@ -53,6 +58,17 @@ function Section({
 
 export default function AnalysesShow({ analysis: a }: Props) {
     const waiting = !isFinalStatus(a.status);
+    const [mapIndex, setMapIndex] = useState<IndexKey>('vhi');
+    const [chartIndex, setChartIndex] = useState<IndexKey>('vhi');
+
+    const layerUrls: Partial<Record<IndexKey, string | null>> = {
+        vhi: a.layer_url,
+        vci: a.vci_layer_url,
+        tci: a.tci_layer_url,
+    };
+    const mapLayers = (['vhi', 'vci', 'tci'] as IndexKey[]).filter(
+        (key) => layerUrls[key],
+    );
 
     usePolling(waiting, () => router.reload({ only: ['analysis'] }), 5000);
 
@@ -147,12 +163,22 @@ export default function AnalysesShow({ analysis: a }: Props) {
                 {a.status === 'done' && (
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
                         <Section title="Карта засухи">
+                            {mapLayers.length > 1 && (
+                                <IndexSwitch
+                                    label="Слой карты"
+                                    options={mapLayers}
+                                    value={mapIndex}
+                                    onChange={setMapIndex}
+                                />
+                            )}
                             {a.bounds && a.layer_url ? (
                                 <DroughtResultMap
                                     bounds={a.bounds}
                                     center={{ lat: a.lat, lon: a.lon }}
-                                    layerUrl={a.layer_url}
-                                    alt={`Карта классов засухи: ${formatCoords(a.lat, a.lon)}, область ${areaSizeLabel(a.radius_km)}, ${formatPeriod(a.year, a.month)}`}
+                                    layerUrl={
+                                        layerUrls[mapIndex] ?? a.layer_url
+                                    }
+                                    alt={`Карта классов засухи по ${indexInfo(mapIndex).name}: ${formatCoords(a.lat, a.lon)}, область ${areaSizeLabel(a.radius_km)}, ${formatPeriod(a.year, a.month)}`}
                                 />
                             ) : a.image_url ? (
                                 <img
@@ -193,7 +219,8 @@ export default function AnalysesShow({ analysis: a }: Props) {
                                     <Button variant="outline" size="sm" asChild>
                                         <a href={a.download_url}>
                                             <Download />
-                                            Скачать PNG
+                                            Скачать PNG{' '}
+                                            {mapLayers.length > 1 && '(VHI)'}
                                         </a>
                                     </Button>
                                 </div>
@@ -220,7 +247,16 @@ export default function AnalysesShow({ analysis: a }: Props) {
                                 </p>
                             </Section>
 
-                            <Section title="Доля площади по классам">
+                            {a.indices && (
+                                <Section title="Индексы">
+                                    <IndexList
+                                        vhi={a.vhi_mean}
+                                        indices={a.indices}
+                                    />
+                                </Section>
+                            )}
+
+                            <Section title="Доля площади по классам VHI">
                                 <ul className="grid gap-2 text-sm">
                                     {DROUGHT_CLASSES.map((c) => {
                                         const share =
@@ -256,9 +292,24 @@ export default function AnalysesShow({ analysis: a }: Props) {
                         {a.series && a.series.length > 0 && (
                             <div className="lg:col-span-2">
                                 <Section
-                                    title={`Динамика VHI: ${formatPeriod(a.year, a.month).split(' ')[0]}, ${a.series_from}–${a.year}`}
+                                    title={`Динамика ${indexInfo(chartIndex).name}: ${formatPeriod(a.year, a.month).split(' ')[0]}, ${a.series_from}–${a.year}`}
                                 >
-                                    <VhiSeriesChart series={a.series} />
+                                    {a.index_series && (
+                                        <IndexSwitch
+                                            label="Индекс на графике"
+                                            options={INDICES.map((i) => i.key)}
+                                            value={chartIndex}
+                                            onChange={setChartIndex}
+                                        />
+                                    )}
+                                    <IndexSeriesChart
+                                        index={chartIndex}
+                                        data={indexSeries(
+                                            chartIndex,
+                                            a.series,
+                                            a.index_series,
+                                        )}
+                                    />
                                 </Section>
                             </div>
                         )}

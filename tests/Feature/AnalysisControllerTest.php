@@ -203,6 +203,10 @@ it('показывает страницу результата', function () {
             ->has('analysis.series', 6)
             ->where('analysis.image_url', route('analyses.image', $analysis))
             ->where('analysis.layer_url', route('analyses.layer', $analysis))
+            ->where('analysis.vci_layer_url', route('analyses.layer', [$analysis, 'vci']))
+            ->where('analysis.tci_layer_url', route('analyses.layer', [$analysis, 'tci']))
+            ->where('analysis.indices.cdi', -1.4)
+            ->has('analysis.index_series', 6)
             ->where('analysis.bounds', $analysis->bounds));
 });
 
@@ -230,3 +234,47 @@ it('не пускает гостя на страницы анализов', func
 
     $this->get(route($route, $analysis))->assertRedirect(route('login'));
 })->with(['analyses.show', 'analyses.image']);
+
+it('не переиспользует анализ без индексов или с неполным набором', function (?array $indices) {
+    Analysis::factory()->done()->create(params(['indices' => $indices]));
+
+    $this->actingAs($this->user)->post(route('analyses.store'), params())->assertRedirect();
+
+    expect(Analysis::count())->toBe(2);
+    Queue::assertPushed(RunVhiAnalysis::class);
+})->with([
+    'без индексов' => [null],
+    'без CDI' => [['vci' => 1, 'tci' => 1, 'spi3' => 1, 'sei' => null, 'smci' => null, 'cdi' => null]],
+]);
+
+it('для анализа без индексов не передаёт индексы и слои', function () {
+    $analysis = Analysis::factory()->done()->withoutIndices()->create();
+
+    $this->actingAs($this->user)
+        ->get(route('analyses.show', $analysis))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('analysis.indices', null)
+            ->where('analysis.index_series', null)
+            ->where('analysis.vci_layer_url', null)
+            ->where('analysis.tci_layer_url', null)
+            ->where('analysis.layer_url', route('analyses.layer', $analysis)));
+});
+
+it('принимает месяцы по сезону для широты', function (float $lat, int $month, bool $ok) {
+    $response = $this->actingAs($this->user)
+        ->post(route('analyses.store'), params(['lat' => $lat, 'month' => $month]));
+
+    $ok ? $response->assertSessionHasNoErrors() : $response->assertSessionHasErrors('month');
+})->with([
+    'юг, март' => [42.0, 3, true], 'юг, октябрь' => [42.0, 10, true], 'юг, февраль' => [42.0, 2, false],
+    'юг, ноябрь' => [42.0, 11, false], 'граница, апрель' => [46.0, 4, false], 'чуть южнее, апрель' => [45.9999, 4, true],
+    'север, апрель' => [54.87, 4, false],
+]);
+
+it('передаёт форме границы сезонов', function () {
+    $this->actingAs($this->user)->get(route('analyses.create'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('limits.southLatitude', 46)
+            ->where('limits.seasonSouth', [3, 10])
+            ->where('limits.seasonNorth', [5, 9]));
+});

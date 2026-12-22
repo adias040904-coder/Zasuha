@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Storage;
 const PNG_URL = 'https://earthengine.googleapis.com/v1/thumbnails/abc:getPixels';
 const LAYER_URL = 'https://earthengine.googleapis.com/v1/thumbnails/layer:getPixels';
 const LAYER_BYTES = "\x89PNG\r\n\x1a\nfake-layer-data";
+const VCI_URL = 'https://earthengine.googleapis.com/v1/thumbnails/vci:getPixels';
+const TCI_URL = 'https://earthengine.googleapis.com/v1/thumbnails/tci:getPixels';
 const PNG_BYTES = "\x89PNG\r\n\x1a\nfake-image-data";
 
 function scriptSuccess(): string
@@ -25,6 +27,13 @@ function scriptSuccess(): string
         'map_bounds' => ['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611],
         'layer_png_url' => LAYER_URL,
         'map_png_url' => PNG_URL,
+        'vci_layer_png_url' => VCI_URL,
+        'tci_layer_png_url' => TCI_URL,
+        'indices' => ['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4],
+        'index_series' => [
+            ['year' => 2024, 'vci' => 50.0, 'tci' => 32.0, 'spi3' => 0.1, 'sei' => null, 'smci' => 40.0, 'cdi' => null],
+            ['year' => 2025, ...['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4]],
+        ],
         'stats' => [
             'vhi_mean' => 27.4,
             'class_share_pct' => [
@@ -71,7 +80,7 @@ it('имеет таймаут больше времени скрипта и ме
 
 it('сохраняет успешный результат и PNG', function () {
     Process::fake(['*' => Process::result(output: scriptSuccess())]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response(PNG_BYTES, 200, ['Content-Type' => 'image/png'])]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response(PNG_BYTES, 200, ['Content-Type' => 'image/png'])]);
 
     $job = runJob($this->analysis);
 
@@ -84,6 +93,10 @@ it('сохраняет успешный результат и PNG', function () 
         ->and($analysis->baseline)->toBe('2001-2025')
         ->and($analysis->image_path)->toBe("analyses/{$analysis->id}.png")
         ->and($analysis->layer_path)->toBe("analyses/{$analysis->id}-layer.png")
+        ->and($analysis->vci_layer_path)->toBe("analyses/{$analysis->id}-vci.png")
+        ->and($analysis->tci_layer_path)->toBe("analyses/{$analysis->id}-tci.png")
+        ->and($analysis->indices)->toEqual(['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4])
+        ->and($analysis->index_series)->toHaveCount(2)
         ->and($analysis->bounds)->toEqual(['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611])
         ->and($analysis->started_at)->not->toBeNull()
         ->and($analysis->finished_at)->not->toBeNull()
@@ -144,7 +157,7 @@ it('после сетевого сбоя успешная вторая попы�
         ->push(Process::result(...scriptError('network', 'Сервис GEE недоступен', 4)))
         ->push(Process::result(output: scriptSuccess())),
     ]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response(PNG_BYTES)]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response(PNG_BYTES)]);
 
     runJob($this->analysis, attempt: 1)->assertReleased();
     runJob($this->analysis->fresh(), attempt: 2)->assertNotReleased();
@@ -154,7 +167,7 @@ it('после сетевого сбоя успешная вторая попы�
 
 it('считает несостоявшуюся загрузку PNG сетевой ошибкой', function () {
     Process::fake(['*' => Process::result(output: scriptSuccess())]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => fn () => throw new ConnectionException('timeout')]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => fn () => throw new ConnectionException('timeout')]);
 
     runJob($this->analysis, attempt: 1)->assertReleased();
     expect($this->analysis->fresh()->status)->toBe(AnalysisStatus::Pending);
@@ -162,7 +175,7 @@ it('считает несостоявшуюся загрузку PNG сетев�
 
 it('считает ответ сервера с ошибкой при загрузке PNG сетевой ошибкой', function () {
     Process::fake(['*' => Process::result(output: scriptSuccess())]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('Service Unavailable', 503)]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('Service Unavailable', 503)]);
 
     runJob($this->analysis, attempt: 2);
 
@@ -172,7 +185,7 @@ it('считает ответ сервера с ошибкой при загру
 
 it('отклоняет загруженный файл, который не является PNG', function () {
     Process::fake(['*' => Process::result(output: scriptSuccess())]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('<html>error</html>', 200)]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('<html>error</html>', 200)]);
 
     $job = runJob($this->analysis);
 
@@ -219,11 +232,25 @@ it('помечает анализ как ошибочный, если задач
 
 it('не оставляет скачанный слой, если вторая картинка не скачалась', function () {
     Process::fake(['*' => Process::result(output: scriptSuccess())]);
-    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('Service Unavailable', 503)]);
+    Http::fake([LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES), TCI_URL => Http::response(LAYER_BYTES), PNG_URL => Http::response('Service Unavailable', 503)]);
 
     $job = runJob($this->analysis);
 
     expect($this->analysis->fresh()->status)->toBe(AnalysisStatus::Pending);
     expect(Storage::disk('local')->allFiles())->toBeEmpty();
+    $job->assertReleased();
+});
+
+it('не оставляет картинок, если не скачался один из слоёв', function () {
+    Process::fake(['*' => Process::result(output: scriptSuccess())]);
+    Http::fake([
+        LAYER_URL => Http::response(LAYER_BYTES), VCI_URL => Http::response(LAYER_BYTES),
+        TCI_URL => fn () => throw new ConnectionException('timeout'), PNG_URL => Http::response(PNG_BYTES),
+    ]);
+
+    $job = runJob($this->analysis);
+
+    expect($this->analysis->fresh()->status)->toBe(AnalysisStatus::Pending)
+        ->and(Storage::disk('local')->allFiles())->toBeEmpty();
     $job->assertReleased();
 });

@@ -6,6 +6,7 @@ use App\Enums\AnalysisStatus;
 use App\Jobs\RunVhiAnalysis;
 use App\Models\Analysis;
 use App\Models\User;
+use App\Services\Vhi\VhiResult;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 
@@ -68,6 +69,12 @@ class StartAnalysis
         $seriesFrom = $params['series_from'] ?? null;
 
         return Analysis::query()
+            // только с полным набором индексов: старые и неполные пересчитываются
+            ->tap(function ($query): void {
+                foreach (VhiResult::INDEX_KEYS as $key) {
+                    $query->whereNotNull("indices->{$key}");
+                }
+            })
             ->where('status', AnalysisStatus::Done)
             ->whereNotNull('bounds') // старые круглые анализы не переиспользуются
             ->where('lat', $params['lat'])

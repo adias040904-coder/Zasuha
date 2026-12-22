@@ -11,7 +11,8 @@ Route::middleware('auth')->group(function () {
     Route::post('analyses', [AnalysisController::class, 'store'])->name('analyses.store');
     Route::get('analyses/{analysis}', [AnalysisController::class, 'show'])->name('analyses.show');
     Route::get('analyses/{analysis}/image', [AnalysisController::class, 'image'])->name('analyses.image');
-    Route::get('analyses/{analysis}/layer', [AnalysisController::class, 'layer'])->name('analyses.layer');
+    Route::get('analyses/{analysis}/layer/{index?}', [AnalysisController::class, 'layer'])
+        ->whereIn('index', ['vhi', 'vci', 'tci'])->name('analyses.layer');
     Route::delete('analyses/{analysis}', [AnalysisController::class, 'destroy'])->name('analyses.destroy');
 });
 

@@ -1,7 +1,8 @@
-# gee/ — расчёт индекса засухи VHI через Google Earth Engine
+# gee/ — расчёт VHI и других индексов засухи через Google Earth Engine
 
 `vhi_buffer.py` считает VHI (по Когану) в прямоугольной области вокруг точки и печатает один JSON-объект в stdout (UTF-8).
-Laravel вызывает его из задачи `RunVhiAnalysis` через `App\Services\Vhi\VhiScriptRunner` и опирается только на контракт ниже.
+Формулы SPI-3, SEI, SMCI и CDI — чистые функции в `drought_indices.py` (numpy, scipy, pyvinecopulib).
+Laravel вызывает скрипт из задачи `RunVhiAnalysis` через `App\Services\Vhi\VhiScriptRunner` и опирается только на контракт ниже.
 
 ## Установка
 
@@ -45,6 +46,20 @@ gee\.venv\Scripts\python -m pytest gee
 
 Классы: 1 `< 10` экстремальная `#8b0000`; 2 `10–20` сильная `#e31a1c`; 3 `20–30` умеренная `#fd8d3c`; 4 `30–40` слабая `#fed976`; 5 `≥ 40` засухи нет `#41ab5d`.
 
+### Индексы увлажнения и CDI
+
+| Индекс | Что показывает | Данные | Шкала |
+|---|---|---|---|
+| SPI-3 | осадки за три месяца, гамма-распределение | CHIRPS; если область заходит севернее 50° — ERA5-Land (у CHIRPS там нет данных) | отклонение от нормы |
+| SEI | стандартизованная аномалия фактического испарения | ERA5-Land | отклонение от нормы |
+| SMCI | влажность почвы 0–28 см между минимумом и максимумом нормы | ERA5-Land | 0–100 |
+| CDI | сводный по SPI-3, SEI, SMCI и VHI | Vine-Copula, функция Кендалла | отклонение от нормы, −3…3 |
+
+- VCI и TCI отдельно в CDI не входят: они уже внутри VHI.
+- SPI-3, SEI и SMCI — средние по области (сетка 5–11 км), поэтому слоёв на карте для них нет.
+- Классы SPI-3, SEI, CDI: выше −0.5 засухи нет; до −1 слабая; до −1.5 умеренная; до −2 сильная; −2 и ниже экстремальная.
+- CDI экспериментальный: по метеостанциям не проверен.
+
 ## Параметры
 
 | Аргумент | Допустимо |
@@ -53,7 +68,7 @@ gee\.venv\Scripts\python -m pytest gee
 | `--lon` | 46.5 … 87.5 |
 | `--radius` | полуширина области, 1 … 50 км (по умолчанию 10) |
 | `--year` | 2001 … текущий |
-| `--month` | 5 … 9 |
+| `--month` | 3 … 10 южнее 46° с. ш., иначе 5 … 9 |
 | `--series-from` | необязательно; 2001 … `--year` |
 | `--project` | Google Cloud проект с Earth Engine |
 | `--service-account`, `--key-file` | необязательно, только вместе |
@@ -70,6 +85,8 @@ gee\.venv\Scripts\python -m pytest gee
   "area": "rectangle",
   "map_bounds": {"south": 54.809709, "west": 68.99389, "north": 54.930291, "east": 69.30611},
   "layer_png_url": "https://earthengine.googleapis.com/v1/projects/.../thumbnails/...:getPixels",
+  "vci_layer_png_url": "https://earthengine.googleapis.com/v1/projects/.../thumbnails/...:getPixels",
+  "tci_layer_png_url": "https://earthengine.googleapis.com/v1/projects/.../thumbnails/...:getPixels",
   "map_png_url": "https://earthengine.googleapis.com/v1/projects/.../thumbnails/...:getPixels",
   "stats": {
     "vhi_mean": 82.8,
@@ -79,14 +96,17 @@ gee\.venv\Scripts\python -m pytest gee
     }
   },
   "legend": [{"class": 1, "vhi": "< 10", "label": "экстремальная засуха", "color": "#8b0000"}],
-  "series": [{"year": 2015, "vhi": 84.2}, {"year": 2016, "vhi": null}]
+  "indices": {"vci": 80.1, "tci": 85.5, "spi3": 0.42, "sei": 0.31, "smci": 61.0, "cdi": 0.75},
+  "series": [{"year": 2015, "vhi": 84.2}, {"year": 2016, "vhi": null}],
+  "index_series": [{"year": 2015, "vci": 82.0, "tci": 86.4, "spi3": 0.9, "sei": 0.6, "smci": 70.2, "cdi": 1.1}]
 }
 ```
 
 - `legend` — всегда 5 элементов (в примере сокращено).
-- `series` — только если передан `--series-from`; год без данных — `"vhi": null`.
+- `indices` — индекс без данных равен `null`; VHI при этом всё равно считается.
+- `series` и `index_series` — только если передан `--series-from`; год без данных — `"vhi": null`.
 - `vhi_mean` — `null`, если среднее посчитать не удалось.
-- `layer_png_url` и `map_png_url` — временные ссылки GEE: обе картинки нужно скачать сразу.
+- Все поля `*_png_url` — временные ссылки GEE: картинки нужно скачать сразу.
 - `map_bounds` — углы области в градусах; слой накладывается на веб-карту ровно по ним.
 
 Ошибка — JSON в stdout, трейс — в stderr:
@@ -107,7 +127,9 @@ gee\.venv\Scripts\python -m pytest gee
 
 | Запрос | Время |
 |---|---|
-| R = 20 км, динамика 2020–2023 | ~11 с |
-| R = 50 км, динамика 2001–2025 | ~16 с |
+| один расчёт, динамика с 2001 | ~20–25 с |
+| три расчёта одновременно | 25–27 с |
+
+Расход Earth Engine без картинок: R = 10 км — около 0.28 EECU-часа, R = 50 км — около 2.
 
 Время — до получения JSON; картинки GEE формирует при скачивании по ссылке, 4–9 с каждая.

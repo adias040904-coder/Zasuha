@@ -22,6 +22,13 @@ function successJson(array $overrides = []): string
         'map_bounds' => ['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611],
         'layer_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/layer:getPixels',
         'map_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/abc:getPixels',
+        'vci_layer_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/vci:getPixels',
+        'tci_layer_png_url' => 'https://earthengine.googleapis.com/v1/thumbnails/tci:getPixels',
+        'indices' => ['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4],
+        'index_series' => [
+            ['year' => 2024, 'vci' => 50.0, 'tci' => 32.0, 'spi3' => 0.1, 'sei' => null, 'smci' => 40.0, 'cdi' => null],
+            ['year' => 2025, ...['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4]],
+        ],
         'stats' => [
             'vhi_mean' => 27.4,
             'class_share_pct' => [
@@ -102,6 +109,11 @@ it('разбирает успешный результат', function () {
         ->and($result->mapPngUrl)->toStartWith('https://')
         ->and($result->layerPngUrl)->toBe('https://earthengine.googleapis.com/v1/thumbnails/layer:getPixels')
         ->and($result->bounds)->toBe(['south' => 54.809709, 'west' => 68.99389, 'north' => 54.930291, 'east' => 69.30611])
+        ->and($result->vciLayerPngUrl)->toEndWith('vci:getPixels')
+        ->and($result->tciLayerPngUrl)->toEndWith('tci:getPixels')
+        ->and($result->indices)->toBe(['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4])
+        ->and($result->indexSeries)->toHaveCount(2)
+        ->and($result->indexSeries[0]['sei'])->toBeNull()
         ->and($result->vhiMean)->toBe(27.4)
         ->and($result->classShare)->toHaveCount(5)
         ->and($result->series)->toHaveCount(2)
@@ -204,5 +216,11 @@ it('не принимает результат без границ област�
     'юг севернее севера' => [['map_bounds' => ['south' => 55.0, 'west' => 68.9, 'north' => 54.9, 'east' => 69.3]]],
     'запад восточнее востока' => [['map_bounds' => ['south' => 54.8, 'west' => 69.4, 'north' => 54.9, 'east' => 69.3]]],
     'нет слоя' => [['layer_png_url' => null]],
+    'нет слоя VCI' => [['vci_layer_png_url' => null]],
+    'слой TCI не по HTTPS' => [['tci_layer_png_url' => 'file:///x.png']],
+    'нет индексов' => [['indices' => null]],
+    'индекс не число' => [['indices' => ['vci' => 'x', 'tci' => 1, 'spi3' => 1, 'sei' => 1, 'smci' => 1, 'cdi' => 1]]],
+    'не все индексы' => [['indices' => ['vci' => 1]]],
+    'в ряду индексов нет года' => [['index_series' => [['vci' => 30.1, 'tci' => 24.7, 'spi3' => -1.2, 'sei' => -0.85, 'smci' => 12.0, 'cdi' => -1.4]]]],
     'слой не по HTTPS' => [['layer_png_url' => 'http://example.com/layer.png']],
 ]);

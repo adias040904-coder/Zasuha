@@ -2,7 +2,8 @@
 
 Внутренний веб-сервис: пользователь входит по логину/паролю, вводит точку, полуширину области R и период;
 сервис через Google Earth Engine считает индекс засухи VHI в альбомном прямоугольнике 2R × 1.33R вокруг точки и показывает
-слой классов засухи поверх интерактивной карты (Leaflet; старые круглые анализы — картинкой), средний VHI, доли площади по классам и динамику по годам.
+слой классов засухи поверх интерактивной карты (Leaflet; старые круглые анализы — картинкой), средний VHI, доли площади по классам,
+индексы VCI, TCI, SPI-3, SEI, SMCI и сводный CDI (Vine-Copula) и динамику по годам. Слои на карте — VHI, VCI, TCI.
 Полное ТЗ: `docs/BRIEF_drought_VHI.md` (актуальная версия с согласованными решениями).
 Запуск, переменные окружения и деплой: `README.md`.
 
@@ -11,7 +12,7 @@
 - Laravel 13 + стартовый шаблон React: Inertia 3, React 19, TypeScript, Tailwind, Fortify (вход)
 - PostgreSQL (основная БД `drought_monitor`, тестовая `drought_monitor_test`)
 - Очередь Laravel, драйвер `database`
-- Python 3.10+ и `earthengine-api`: скрипт `gee/vhi_buffer.py`, окружение `gee/.venv`
+- Python 3.10+ и `earthengine-api`: скрипт `gee/vhi_buffer.py` (индексы увлажнения и CDI — `gee/drought_indices.py`), окружение `gee/.venv`
 - Laravel вызывает скрипт через `Illuminate\Support\Facades\Process` (аргументы массивом), скрипт печатает JSON в stdout
 - Тесты: Pest (PHP), Vitest (фронтенд)
 - Спецификации: OpenSpec (`openspec/`, скилы `/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`)
@@ -43,6 +44,7 @@ gee\.venv\Scripts\python gee\vhi_buffer.py --lat 54.87 --lon 69.15 --radius 10 -
 - Новые функции — через OpenSpec (propose → подтверждение → apply → archive) и TDD (тест до кода).
 - Тесты не ходят в GEE: `Process::fake()` и `Http::fake()`.
 - **Формулы VHI и классы засухи не менять без согласования.** Если формулу нужно поправить — объяснить почему.
+- Сезон зависит от широты: южнее 46° — март–октябрь, иначе май–сентябрь; границы заданы в `vhi_buffer.py` и `StoreAnalysisRequest`, менять вместе.
 - Laravel опирается только на JSON-контракт скрипта, зафиксированный в спецификации OpenSpec.
 - Ошибки скрипта: JSON `{"error": {"type": "validation|gee|network", "message": "..."}}`, коды выхода 2/3/4; повтор задачи только при `network`.
 - Ключ сервисного аккаунта GEE — вне `public/` и вне git (`storage/app/private/gee/`), путь только через `.env`.

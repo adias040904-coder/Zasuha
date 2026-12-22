@@ -52,6 +52,9 @@ class AnalysisController extends Controller
                 'minYear' => StoreAnalysisRequest::YEAR_MIN,
                 'maxYear' => now()->year,
                 'currentMonth' => now()->month,
+                'southLatitude' => StoreAnalysisRequest::SOUTH_LATITUDE,
+                'seasonSouth' => StoreAnalysisRequest::SEASON_SOUTH,
+                'seasonNorth' => StoreAnalysisRequest::SEASON_NORTH,
             ],
         ]);
     }
@@ -85,6 +88,10 @@ class AnalysisController extends Controller
                 'bounds' => $analysis->bounds,
                 'image_url' => $analysis->image_path ? route('analyses.image', $analysis) : null,
                 'layer_url' => $analysis->layer_path ? route('analyses.layer', $analysis) : null,
+                'vci_layer_url' => $analysis->vci_layer_path ? route('analyses.layer', [$analysis, 'vci']) : null,
+                'tci_layer_url' => $analysis->tci_layer_path ? route('analyses.layer', [$analysis, 'tci']) : null,
+                'indices' => $analysis->indices,
+                'index_series' => $analysis->index_series,
                 'download_url' => $analysis->image_path ? route('analyses.image', [$analysis, 'download' => 1]) : null,
             ],
         ]);
@@ -104,14 +111,19 @@ class AnalysisController extends Controller
             : $disk->response($analysis->image_path, $name, $headers);
     }
 
-    /** Слой засухи на прозрачном фоне для наложения на карту. */
-    public function layer(Analysis $analysis): StreamedResponse
+    /** Слой VHI, VCI или TCI на прозрачном фоне для наложения на карту. */
+    public function layer(Analysis $analysis, string $index = 'vhi'): StreamedResponse
     {
         $disk = Storage::disk('local');
+        $path = match ($index) {
+            'vci' => $analysis->vci_layer_path,
+            'tci' => $analysis->tci_layer_path,
+            default => $analysis->layer_path,
+        };
 
-        abort_if($analysis->layer_path === null || ! $disk->exists($analysis->layer_path), 404);
+        abort_if($path === null || ! $disk->exists($path), 404);
 
-        return $disk->response($analysis->layer_path, "vhi-{$analysis->id}-layer.png", [
+        return $disk->response($path, "{$index}-{$analysis->id}-layer.png", [
             'Content-Type' => 'image/png',
             'Cache-Control' => 'private, max-age=86400',
         ]);
@@ -148,20 +160,21 @@ class AnalysisController extends Controller
     }
 
     /**
-     * Последний полностью завершившийся месяц сезона май–сентябрь.
+     * Последний полностью завершившийся месяц сезона май–сентябрь (подходит для любой широты).
      *
      * @return array{0: int, 1: int}
      */
     private function lastCompletedGrowingMonth(): array
     {
         $now = now();
+        [$first, $last] = StoreAnalysisRequest::SEASON_NORTH;
 
-        if ($now->month > StoreAnalysisRequest::MONTH_MAX) {
-            return [$now->year, StoreAnalysisRequest::MONTH_MAX];
+        if ($now->month > $last) {
+            return [$now->year, $last];
         }
 
-        if ($now->month <= StoreAnalysisRequest::MONTH_MIN) {
-            return [$now->year - 1, StoreAnalysisRequest::MONTH_MAX];
+        if ($now->month <= $first) {
+            return [$now->year - 1, $last];
         }
 
         return [$now->year, $now->month - 1];

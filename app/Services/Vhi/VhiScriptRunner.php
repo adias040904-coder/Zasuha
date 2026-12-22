@@ -105,6 +105,15 @@ class VhiScriptRunner
         return new VhiResult(
             mapPngUrl: $data['map_png_url'],
             layerPngUrl: $data['layer_png_url'],
+            vciLayerPngUrl: $data['vci_layer_png_url'],
+            tciLayerPngUrl: $data['tci_layer_png_url'],
+            indices: $this->indices($data['indices']),
+            indexSeries: isset($data['index_series'])
+                ? array_values(array_map(
+                    fn (array $row) => ['year' => (int) $row['year'], ...$this->indices($row)],
+                    $data['index_series'],
+                ))
+                : null,
             bounds: [
                 'south' => (float) $data['map_bounds']['south'],
                 'west' => (float) $data['map_bounds']['west'],
@@ -131,6 +140,10 @@ class VhiScriptRunner
     {
         return $this->isHttpsUrl($data['map_png_url'] ?? null)
             && $this->isHttpsUrl($data['layer_png_url'] ?? null)
+            && $this->isHttpsUrl($data['vci_layer_png_url'] ?? null)
+            && $this->isHttpsUrl($data['tci_layer_png_url'] ?? null)
+            && $this->isValidIndices($data['indices'] ?? null)
+            && $this->isValidIndexSeries($data['index_series'] ?? null)
             && $this->isValidBounds($data['map_bounds'] ?? null)
             && is_string($data['baseline'] ?? null)
             && is_array($data['stats'] ?? null)
@@ -139,6 +152,47 @@ class VhiScriptRunner
             && is_array($data['stats']['class_share_pct'] ?? null)
             && is_array($data['legend'] ?? null)
             && (! isset($data['series']) || is_array($data['series']));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, float|null>
+     */
+    private function indices(array $row): array
+    {
+        $values = [];
+
+        foreach (VhiResult::INDEX_KEYS as $key) {
+            $values[$key] = $row[$key] === null ? null : (float) $row[$key];
+        }
+
+        return $values;
+    }
+
+    /** Есть все индексы, каждый — число или null (данных нет). */
+    private function isValidIndices(mixed $row): bool
+    {
+        if (! is_array($row)) {
+            return false;
+        }
+
+        foreach (VhiResult::INDEX_KEYS as $key) {
+            if (! array_key_exists($key, $row) || ! ($row[$key] === null || is_int($row[$key]) || is_float($row[$key]))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function isValidIndexSeries(mixed $series): bool
+    {
+        if ($series === null) {
+            return true;
+        }
+
+        return is_array($series)
+            && array_all($series, fn (mixed $row) => $this->isValidIndices($row) && is_int($row['year'] ?? null));
     }
 
     private function isHttpsUrl(mixed $value): bool

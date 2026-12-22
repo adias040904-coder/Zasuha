@@ -1,5 +1,5 @@
-import "leaflet/dist/leaflet.css";
-import { useEffect, useState } from "react";
+import 'leaflet/dist/leaflet.css';
+import { useEffect, useState } from 'react';
 import {
     CircleMarker,
     ImageOverlay,
@@ -9,8 +9,8 @@ import {
     TileLayer,
     useMap,
     useMapEvents,
-} from "react-leaflet";
-import type { Bounds } from "@/lib/geo";
+} from 'react-leaflet';
+import type { Bounds } from '@/lib/geo';
 
 type Props = {
     bounds: Bounds;
@@ -24,30 +24,30 @@ type LatLngBounds = [[number, number], [number, number]];
 // Подложки. Тайлы грузит браузер пользователя напрямую у провайдеров.
 const BASE_LAYERS = [
     {
-        name: "Рельеф",
-        url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        name: 'Рельеф',
+        url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
         maxZoom: 17,
         attribution:
             'Данные: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | Стиль: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
     },
     {
-        name: "Спутник",
-        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        name: 'Спутник',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         maxZoom: 18,
         attribution:
-            "Снимки &copy; Esri, Maxar, Earthstar Geographics, GIS User Community",
+            'Снимки &copy; Esri, Maxar, Earthstar Geographics, GIS User Community',
     },
     {
-        name: "Схема",
-        url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        name: 'Схема',
+        url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         maxZoom: 19,
         attribution:
             '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     },
 ] as const;
 
-const DROUGHT_LAYER = "Засуха";
-const AREA_COLOR = "#111827";
+const DROUGHT_LAYER = 'Засуха';
+const AREA_COLOR = '#111827';
 
 /** Leaflet меряет контейнер один раз; при смене раскладки пересчитываем размер и держим область в кадре. */
 function FitArea({ area }: { area: LatLngBounds }) {
@@ -141,7 +141,7 @@ export function DroughtResultMap({ bounds, center, layerUrl, alt }: Props) {
                         center={[center.lat, center.lon]}
                         radius={5}
                         pathOptions={{
-                            color: "#ffffff",
+                            color: '#ffffff',
                             weight: 2,
                             fillColor: AREA_COLOR,
                             fillOpacity: 1,

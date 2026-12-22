@@ -26,7 +26,10 @@ VALID = ["--lat", "54.87", "--lon", "69.15", "--radius", "10", "--year", "2025",
 FAKE_COMPUTED = {
     "map_png_url": "https://example.test/map.png",
     "layer_png_url": "https://example.test/layer.png",
+    "vci_layer_png_url": "https://example.test/vci.png",
+    "tci_layer_png_url": "https://example.test/tci.png",
     "map_bounds": {"south": 54.75, "west": 68.97, "north": 54.99, "east": 69.33},
+    "indices": {"vci": 30.1, "tci": 24.7, "spi3": -1.2, "sei": -0.8, "smci": 12.0, "cdi": -1.4},
 }
 
 
@@ -109,7 +112,7 @@ def test_граничные_значения_допустимы(no_gee, capsys, 
 def test_зимний_месяц_понятное_сообщение(no_gee, capsys):
     _, data, _ = run_main(capsys, args_with(month=1))
 
-    assert data["error"]["message"] == "VHI считается только для мая–сентября"
+    assert data["error"]["message"] == "Для этой широты расчёт возможен только для мая–сентября"
 
 
 def test_ошибка_разбора_аргументов_тоже_json(no_gee, capsys):
@@ -241,3 +244,91 @@ def test_эталонная_точка_совпадает_с_фронтендо�
     assert {k: round(v, 4) for k, v in b.items()} == {
         "south": 49.8191, "west": 69.5807, "north": 50.1809, "east": 70.4193,
     }
+
+
+# ---------- сезон и индексы ----------
+
+@pytest.mark.parametrize("lat, month, ok", [
+    (42.0, 3, True), (42.0, 10, True), (42.0, 2, False), (42.0, 11, False),
+    (45.9999, 4, True), (46.0, 4, False), (54.0, 4, False), (54.0, 9, True),
+])
+def test_сезон_зависит_от_широты(no_gee, capsys, lat, month, ok):
+    code, data, _ = run_main(capsys, args_with(lat=lat, month=month))
+
+    assert code == (0 if ok else 2)
+    if not ok:
+        assert ("марта–октября" if lat < 46 else "мая–сентября") in data["error"]["message"]
+
+
+def test_индексы_и_слои_в_результате(no_gee, capsys):
+    _, data, _ = run_main(capsys, VALID)
+
+    assert data["indices"] == FAKE_COMPUTED["indices"]
+    assert data["vci_layer_png_url"].endswith("vci.png")
+    assert data["tci_layer_png_url"].endswith("tci.png")
+
+
+def fake_series(season):
+    vegetation = {m: {y: {"VHI": float((y * m) % 97), "VCI": 40.04, "TCI": 60.06} for y in range(2001, 2027)}
+                  for m in season}
+    months = [(y, m) for y in range(2001, 2027) for m in range(1, 13)]
+    moisture = {name: {(y, m): 1.0 + (y * k + m * 7) % 23 for y, m in months}
+                for name, k in (("precipitation", 5), ("evaporation", 11), ("soil", 17))}
+    return vegetation, moisture
+
+
+def test_индексы_собираются_по_годам():
+    season = vb.season_months(54)
+    result = vb.build_indices(*fake_series(season), month=7, years=[2025, 2026], season=season)
+
+    assert list(result) == [2025, 2026]
+    assert result[2026]["vci"] == 40.0 and result[2026]["tci"] == 60.1
+    assert all(v is not None for v in result[2026].values())
+
+
+def test_без_данных_увлажнения_остаются_vci_и_tci():
+    season = vb.season_months(54)
+    vegetation, _ = fake_series(season)
+
+    assert vb.build_indices(vegetation, None, 7, [2026], season)[2026] == {
+        "vci": 40.0, "tci": 60.1, "spi3": None, "sei": None, "smci": None, "cdi": None,
+    }
+
+
+def test_era5_за_месяц_не_опубликован():
+    season = vb.season_months(54)
+    vegetation, moisture = fake_series(season)
+    moisture["soil"][(2026, 7)] = moisture["evaporation"][(2026, 7)] = None
+
+    row = vb.build_indices(vegetation, moisture, 7, [2026], season)[2026]
+
+    assert row["spi3"] is not None
+    assert row["sei"] is row["smci"] is row["cdi"] is None
+
+
+def test_сбой_увлажнения_не_отменяет_расчёт_но_сеть_ведёт_к_повтору(monkeypatch, capsys):
+    def failing(exc):
+        def f(*_a):
+            raise exc
+        return f
+
+    monkeypatch.setattr(vb, "moisture_series", failing(ee.EEException("Computation timed out.")))
+    assert vb._moisture_or_none(None, [], True) is None
+
+    monkeypatch.setattr(vb, "moisture_series", failing(ConnectionError("reset")))
+    with pytest.raises(ConnectionError):
+        vb._moisture_or_none(None, [], True)
+
+
+def test_источник_осадков_и_незаконченный_месяц():
+    months = [(2026, 6), (2026, 7)]
+    rain = [{"n": 6, "precipitation": 12.0}, {"n": 4, "precipitation": 3.0}]
+    land = [{"ym": "2026-6", "soil": 0.2, "evaporation": 0.05, "land_precipitation": 20.0},
+            {"ym": "2026-7", "soil": 0.1, "evaporation": 0.03, "land_precipitation": 8.0}]
+
+    chirps = vb.merge_moisture(months, rain, land, use_chirps=True)
+    era = vb.merge_moisture(months, [], land[:1], use_chirps=False)
+
+    assert chirps["precipitation"] == {(2026, 6): 12.0, (2026, 7): None}
+    assert era["precipitation"] == {(2026, 6): 20.0, (2026, 7): None}
+    assert era["soil"] == {(2026, 6): 0.2, (2026, 7): None}

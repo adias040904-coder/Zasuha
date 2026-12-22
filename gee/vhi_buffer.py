@@ -10,7 +10,10 @@ min/max берутся по фиксированному многолетнем�
 
 Данные: MODIS MOD13Q1 (NDVI, 250 м, 16 дней), MOD11A2 (LST день, 1 км, 8 дней).
 Маска растительности: ESA WorldCover v200 (вода, застройка, голый грунт, снег/лёд исключены).
-Считать имеет смысл только в вегетационный период (для севера РК примерно май–сентябрь).
+Сезон расчёта: март–октябрь южнее 46° с. ш., иначе май–сентябрь.
+
+Кроме VHI считаются VCI, TCI, SPI-3 (осадки CHIRPS, севернее 50° — ERA5-Land), SEI и SMCI (испарение и влажность почвы
+ERA5-Land) и сводный индекс CDI — см. drought_indices.py.
 
 Запуск (вывод — один JSON-объект в stdout, UTF-8; контракт — gee/README.md):
     python vhi_buffer.py --lat 54.87 --lon 69.15 --radius 10 --year 2025 --month 7 \
@@ -28,12 +31,18 @@ import math
 import socket
 import sys
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import ee
+
+import drought_indices as di
 
 NDVI_COL = "MODIS/061/MOD13Q1"
 LST_COL = "MODIS/061/MOD11A2"
 WORLDCOVER_COL = "ESA/WorldCover/v200"
+PRECIPITATION_COL = "UCSB-CHG/CHIRPS/PENTAD"
+LAND_COL = "ECMWF/ERA5_LAND/MONTHLY_AGGR"
+CHIRPS_MAX_LAT = 50.0  # севернее CHIRPS данных не даёт — осадки берём из ERA5-Land
 
 BASE_START, BASE_END = 2001, 2025  # годы для многолетней нормы (фиксированы)
 BASELINE = f"{BASE_START}-{BASE_END}"
@@ -53,7 +62,16 @@ CLASSES = [
 ]
 PALETTE = [c[3].lstrip("#") for c in CLASSES]
 
-GROWING_MONTHS = range(5, 10)
+# Сезон расчёта: на юге вегетация начинается раньше и заканчивается позже.
+# Те же границы — в StoreAnalysisRequest (Laravel).
+SOUTH_LATITUDE = 46.0
+SEASON_SOUTH = range(3, 11)
+SEASON_NORTH = range(5, 10)
+
+
+def season_months(lat: float) -> range:
+    return SEASON_SOUTH if lat < SOUTH_LATITUDE else SEASON_NORTH
+
 
 # Допустимые параметры запроса (совпадают с формой в Laravel)
 LAT_RANGE = (40.5, 55.5)
@@ -126,14 +144,14 @@ def vegetation_mask() -> ee.Image:
 
 # ---------- VHI ----------
 
-def vhi_image(year: int, month: int, base: dict | None = None, mask: ee.Image | None = None) -> ee.Image:
-    base = base or baseline(month)
-    mask = mask if mask is not None else vegetation_mask()
+def vegetation_indices(year: int, month: int, base: dict, mask: ee.Image) -> ee.Image:
+    """Слои VHI, VCI и TCI с одной и той же маской: пиксель есть либо во всех трёх, либо ни в одном."""
     ndvi = _ndvi_month(year, month)
     lst = _lst_month(year, month)
     vci = ndvi.subtract(base["nmin"]).divide(base["nmax"].subtract(base["nmin"])).multiply(100).clamp(0, 100)
     tci = base["lmax"].subtract(lst).divide(base["lmax"].subtract(base["lmin"])).multiply(100).clamp(0, 100)
-    return vci.multiply(0.5).add(tci.multiply(0.5)).updateMask(mask).rename("VHI")
+    vhi = vci.multiply(0.5).add(tci.multiply(0.5)).updateMask(mask).rename("VHI")
+    return vhi.addBands(vci.updateMask(vhi.mask()).rename("VCI")).addBands(tci.updateMask(vhi.mask()).rename("TCI"))
 
 
 def classify(vhi: ee.Image) -> ee.Image:
@@ -173,12 +191,13 @@ def area_region(bounds: dict) -> ee.Geometry:
 def validate(a: argparse.Namespace, today: datetime.date | None = None) -> None:
     current_year = (today or datetime.date.today()).year
 
-    if a.month not in GROWING_MONTHS:
-        raise ValidationError("VHI считается только для мая–сентября")
     if not LAT_RANGE[0] <= a.lat <= LAT_RANGE[1]:
         raise ValidationError(f"Широта должна быть от {LAT_RANGE[0]} до {LAT_RANGE[1]}")
     if not LON_RANGE[0] <= a.lon <= LON_RANGE[1]:
         raise ValidationError(f"Долгота должна быть от {LON_RANGE[0]} до {LON_RANGE[1]}")
+    if a.month not in season_months(a.lat):
+        period = "марта–октября" if a.lat < SOUTH_LATITUDE else "мая–сентября"
+        raise ValidationError(f"Для этой широты расчёт возможен только для {period}")
     if not RADIUS_RANGE[0] <= a.radius <= RADIUS_RANGE[1]:
         raise ValidationError(f"Радиус должен быть от {RADIUS_RANGE[0]:g} до {RADIUS_RANGE[1]:g} км")
     if not MIN_YEAR <= a.year <= current_year:
@@ -200,12 +219,15 @@ def check_month_has_data(year: int, month: int) -> None:
 MAP_WIDTH_PX = 1200
 
 
-def drought_map_urls(region: ee.Geometry, vhi: ee.Image) -> dict:
-    """Две картинки области в EPSG:3857, шириной MAP_WIDTH_PX:
-    layer — только классы засухи на прозрачном фоне (для наложения на карту),
-    map — тот же слой на белом фоне с чёрной рамкой (для скачивания).
+def drought_map_urls(region: ee.Geometry, images: ee.Image) -> dict:
+    """Картинки области в EPSG:3857, шириной MAP_WIDTH_PX:
+    layer, vci_layer, tci_layer — классы засухи на прозрачном фоне (для наложения на карту),
+    map — слой VHI на белом фоне с чёрной рамкой (для скачивания).
     """
-    colored = classify(vhi).visualize(min=1, max=5, palette=PALETTE)
+    def colorize(band):
+        return classify(images.select(band)).visualize(min=1, max=5, palette=PALETTE)
+
+    colored = colorize("VHI")
     white = ee.Image.constant([255, 255, 255]).rename(["vis-red", "vis-green", "vis-blue"]).toByte()
     frame = (
         ee.Image().byte()
@@ -215,6 +237,8 @@ def drought_map_urls(region: ee.Geometry, vhi: ee.Image) -> dict:
     params = {"region": region, "crs": "EPSG:3857", "dimensions": MAP_WIDTH_PX, "format": "png"}
     return {
         "layer_png_url": colored.getThumbURL(params),
+        "vci_layer_png_url": colorize("VCI").getThumbURL(params),
+        "tci_layer_png_url": colorize("TCI").getThumbURL(params),
         "map_png_url": white.blend(colored).blend(frame).getThumbURL(params),
     }
 
@@ -240,36 +264,154 @@ def vhi_stats(region: ee.Geometry, vhi: ee.Image) -> dict:
     return {"vhi_mean": round(mean, 1) if mean is not None else None, "class_share_pct": shares}
 
 
-def vhi_series(region: ee.Geometry, month: int, start_year: int, end_year: int,
-               base: dict, mask: ee.Image) -> list[dict]:
-    """Динамика: средний VHI по области за один и тот же месяц разных лет (один запрос к GEE)."""
-    years = list(range(start_year, end_year + 1))
-    values = ee.List([
-        vhi_image(y, month, base, mask)
-        .reduceRegion(ee.Reducer.mean(), region, scale=250, maxPixels=1e9)
-        .get("VHI")
+# ---------- все индексы ----------
+
+def _month_sequence(year: int, month: int) -> list[tuple[int, int]]:
+    """Все месяцы с января BASE_START по более поздний из конца нормы и месяца запроса."""
+    end = max((BASE_END, 12), (year, month))
+    return [(y, m) for y in range(BASE_START, end[0] + 1) for m in range(1, 13) if (y, m) <= end]
+
+
+def vegetation_month_series(region: ee.Geometry, month: int, years: list[int], mask: ee.Image) -> dict:
+    """{год: {VHI, VCI, TCI}} — средние по области за один месяц разных лет (один запрос к GEE)."""
+    base = baseline(month)
+    rows = ee.List([
+        vegetation_indices(y, month, base, mask).reduceRegion(ee.Reducer.mean(), region, scale=250, maxPixels=1e9)
         for y in years
     ]).getInfo()
-    return [{"year": y, "vhi": round(v, 1) if v is not None else None} for y, v in zip(years, values)]
+    return dict(zip(years, rows))
+
+
+def merge_moisture(months: list[tuple[int, int]], rain: list[dict], land: list[dict], use_chirps: bool) -> dict:
+    """Ответы GEE → ряды {показатель: {(год, месяц): значение или None}}."""
+    by_month = {tuple(int(x) for x in row["ym"].split("-")): row for row in land}
+    if use_chirps:
+        # Незаконченный месяц (не все шесть пентад) занизил бы сумму осадков
+        precipitation = {m: row.get("precipitation") if row["n"] == 6 else None for m, row in zip(months, rain)}
+    else:
+        precipitation = {m: by_month.get(m, {}).get("land_precipitation") for m in months}
+    return {
+        "precipitation": precipitation,
+        "evaporation": {m: by_month.get(m, {}).get("evaporation") for m in months},
+        "soil": {m: by_month.get(m, {}).get("soil") for m in months},
+    }
+
+
+def moisture_series(region: ee.Geometry, months: list[tuple[int, int]], use_chirps: bool) -> dict:
+    """Помесячные средние по области: осадки (мм), испарение (м), влажность почвы 0–28 см."""
+    def precipitation(pair):
+        pair = ee.List(pair)
+        start = ee.Date.fromYMD(pair.get(0), pair.get(1), 1)
+        pentads = ee.ImageCollection(PRECIPITATION_COL).filterDate(start, start.advance(1, "month"))
+        mean = pentads.sum().reduceRegion(ee.Reducer.mean(), region, scale=1000)
+        return ee.Dictionary({"n": pentads.size()}).combine(mean)
+
+    def land(img):
+        # Слои почвы 0–7 и 7–28 см: среднее, взвешенное по толщине
+        soil = img.expression("(a * 7 + b * 21) / 28", {
+            "a": img.select("volumetric_soil_water_layer_1"), "b": img.select("volumetric_soil_water_layer_2"),
+        }).rename("soil")
+        # В ERA5 испарение отрицательное (поток от поверхности)
+        evaporation = img.select("total_evaporation_sum").multiply(-1).rename("evaporation")
+        rain_mm = img.select("total_precipitation_sum").multiply(1000).rename("land_precipitation")
+        mean = soil.addBands(evaporation).addBands(rain_mm).reduceRegion(ee.Reducer.mean(), region, scale=1000)
+        return ee.Feature(None, mean).set("ym", img.date().format("YYYY-M"))
+
+    first, last = months[0], months[-1]
+    era = ee.ImageCollection(LAND_COL).filterDate(
+        ee.Date.fromYMD(*first, 1), ee.Date.fromYMD(*last, 1).advance(1, "month"))
+    rain, soil = ee.List([
+        ee.List([list(m) for m in months]).map(precipitation) if use_chirps else ee.List([]),
+        ee.FeatureCollection(era.map(land)).toList(len(months) + 1).map(lambda f: ee.Feature(f).toDictionary()),
+    ]).getInfo()
+
+    return merge_moisture(months, rain, soil, use_chirps)
+
+
+def _rounded(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def build_indices(vegetation: dict, moisture: dict | None, month: int, years: list[int], season: range) -> dict:
+    """{год: {vci, tci, spi3, sei, smci, cdi}} по готовым рядам, без обращений к GEE.
+
+    vegetation: {месяц: {год: {VHI, VCI, TCI}}}; moisture — результат moisture_series или None.
+    """
+    base_years = range(BASE_START, BASE_END + 1)
+    wet = {"spi3": {}, "sei": {}, "smci": {}}
+    cdi = {}
+
+    if moisture is not None:
+        targets = {(y, m) for y in base_years for m in season} | {(y, month) for y in years}
+        for y, m in targets:
+            wet["spi3"][(y, m)] = di.spi3(moisture["precipitation"], y, m, base_years)
+            wet["sei"][(y, m)] = di.standardized(moisture["evaporation"], y, m, base_years)
+            wet["smci"][(y, m)] = di.min_max(moisture["soil"], y, m, base_years)
+        vhi = {(y, m): row.get("VHI") for m, rows in vegetation.items() for y, row in rows.items()}
+        cdi = di.cdi({**wet, "vhi": vhi}, [(y, month) for y in years], base_years, season)
+
+    result = {}
+    for y in years:
+        row = vegetation[month].get(y, {})
+        result[y] = {
+            "vci": _rounded(row.get("VCI"), 1),
+            "tci": _rounded(row.get("TCI"), 1),
+            "spi3": _rounded(wet["spi3"].get((y, month)), 2),
+            "sei": _rounded(wet["sei"].get((y, month)), 2),
+            "smci": _rounded(wet["smci"].get((y, month)), 1),
+            "cdi": _rounded(cdi.get((y, month)), 2),
+        }
+    return result
+
+
+def _moisture_or_none(region: ee.Geometry, months: list[tuple[int, int]], use_chirps: bool) -> dict | None:
+    """Ошибка данных увлажнения не отменяет расчёт VHI; ошибка сети — ведёт к повтору задачи."""
+    try:
+        return moisture_series(region, months, use_chirps)
+    except Exception as exc:  # noqa: BLE001
+        if classify_error(exc)[0] == "network":
+            raise
+        traceback.print_exc(file=sys.stderr)
+        return None
 
 
 def compute(a: argparse.Namespace) -> dict:
-    """Все обращения к GEE. Норма и маска строятся один раз и переиспользуются."""
+    """Все обращения к GEE."""
     check_month_has_data(a.year, a.month)
 
     bounds = area_bounds(a.lat, a.lon, a.radius)
     region = area_region(bounds)
-    base = baseline(a.month)
     mask = vegetation_mask()
-    vhi = vhi_image(a.year, a.month, base, mask)
+    season = season_months(a.lat)
+    images = vegetation_indices(a.year, a.month, baseline(a.month), mask)
 
-    result = {
-        "stats": vhi_stats(region, vhi),
-        "map_bounds": {k: round(v, 6) for k, v in bounds.items()},
-        **drought_map_urls(region, vhi),
-    }
+    base_years = list(range(BASE_START, BASE_END + 1))
+    request_years = list(range(BASE_START, max(BASE_END, a.year) + 1))
+
+    # Месяцы — параллельно, но не больше пяти запросов сразу, чтобы не упереться в лимит GEE
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        stats = pool.submit(vhi_stats, region, images.select("VHI"))
+        moisture = pool.submit(_moisture_or_none, region, _month_sequence(a.year, a.month),
+                               bounds["north"] <= CHIRPS_MAX_LAT)
+        months = {
+            m: pool.submit(vegetation_month_series, region, m, request_years if m == a.month else base_years, mask)
+            for m in season
+        }
+        maps = pool.submit(drought_map_urls, region, images)
+        result = {
+            "stats": stats.result(),
+            "map_bounds": {k: round(v, 6) for k, v in bounds.items()},
+            **maps.result(),
+        }
+        vegetation = {m: f.result() for m, f in months.items()}
+        moisture = moisture.result()
+
+    years = list(range(a.series_from or a.year, a.year + 1))
+    indices = build_indices(vegetation, moisture, a.month, years, season)
+    result["indices"] = indices[a.year]
     if a.series_from:
-        result["series"] = vhi_series(region, a.month, a.series_from, a.year, base, mask)
+        result["series"] = [{"year": y, "vhi": _rounded(vegetation[a.month][y].get("VHI"), 1)} for y in years]
+        result["index_series"] = [{"year": y, **indices[y]} for y in years]
     return result
 
 
@@ -380,12 +522,16 @@ def main(argv: list[str] | None = None) -> int:
         "area": "rectangle",
         "map_bounds": computed["map_bounds"],
         "layer_png_url": computed["layer_png_url"],
+        "vci_layer_png_url": computed["vci_layer_png_url"],
+        "tci_layer_png_url": computed["tci_layer_png_url"],
         "map_png_url": computed["map_png_url"],
         "stats": computed.get("stats"),
         "legend": [{"class": c, "vhi": r, "label": n, "color": col} for c, r, n, col in CLASSES],
     }
-    if "series" in computed:
-        result["series"] = computed["series"]
+    result["indices"] = computed["indices"]
+    for key in ("series", "index_series"):
+        if key in computed:
+            result[key] = computed[key]
 
     _emit(result)
     return 0
